@@ -43,10 +43,12 @@ private:
         std::vector<float> delayBuffer;
         int writePos = 0;
         float lfoPhase = 0.0f;
+        float grainPhase = 0.0f;
 
-        void prepare(double sampleRate, float maxDelayMs, float phaseOffset);
-        float process(float input, float baseDelayMs, float lfoRate,
-                      float modulationDepthMs, double sampleRate);
+        void prepare(double sampleRate, float bufferMs, float phaseOffset);
+        float process(float input, float semitones, float detuneCents,
+                      float vibratoRate, float vibratoDepth, double sampleRate);
+        float readInterpolated(float delaySamples) const;
     };
 
     static constexpr int maxChoirVoices = 6;

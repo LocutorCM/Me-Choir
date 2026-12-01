@@ -41,7 +41,7 @@ private:
         int write = 0;
         double phase = 0.0;
         void prepare(int size);
-        float process(float input, float ratio, double sr);
+        float process(float input, float ratio, double sr, float extraDelayMs);
         float read(float delay) const;
     };
     std::array<PitchVoice, 6> pitchVoices;

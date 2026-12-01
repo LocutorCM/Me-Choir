@@ -42,6 +42,8 @@ void MeChoirProcessor::prepareToPlay(double sr,int block)
     sampleRateHz=sr; maxBlock=juce::jmax(1,block);
     for(auto& v:pitchVoices) v.prepare(juce::jmax(4096,(int)(sr*0.18)));
     wetBuffer.setSize(2,maxBlock * 4);
+    captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
+    captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
     juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
     reverb.setParameters(rp);
     juce::dsp::ProcessSpec spec{sr,(juce::uint32)maxBlock,2}; reverb.prepare(spec); reverb.reset();

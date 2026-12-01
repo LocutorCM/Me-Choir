@@ -143,7 +143,10 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
     }
     if(canProcessReverb && !bypass && effectiveWet>0.0001f && b.getNumChannels()>1)
     {
-        reverb.processStereo(wetBuffer.getWritePointer(0),wetBuffer.getWritePointer(1),n);
+        juce::dsp::AudioBlock<float> wetBlock(wetBuffer);
+        auto wetSubBlock = wetBlock.getSubBlock(0, (size_t)n);
+        juce::dsp::ProcessContextReplacing<float> reverbContext(wetSubBlock);
+        reverb.process(reverbContext);
         for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*effectiveWet);b.addSample(1,s,wetBuffer.getSample(1,s)*effectiveWet);}
     }
     // Non-blocking capture of the processed output for the Export action.
@@ -183,43 +186,70 @@ void MeChoirProcessor::setVoiceGroup(const juce::String& cmd)
 }
 void MeChoirProcessor::exportLastCapture()
 {
-    juce::AudioBuffer<float> snapshot;
-    int count=0;
+    auto snapshot = std::make_shared<juce::AudioBuffer<float>>();
+    int count = 0;
     {
         const juce::SpinLock::ScopedLockType lock(captureLock);
-        count=captureCount.load(std::memory_order_acquire);
-        if(count<=0)
+        count = captureCount.load(std::memory_order_acquire);
+        if (count <= 0)
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Exportar pista con coro","Todavía no hay audio procesado. Reproduce o graba la voz y vuelve a pulsar Exportar.");
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                "Exportar pista con coro",
+                "Todavía no hay audio procesado. Reproduce o graba la voz y vuelve a pulsar Exportar.");
             return;
         }
-        snapshot.setSize(2,count,false,false,true);
-        const int capacity=captureBuffer.getNumSamples();
-        const int start=(captureWrite.load(std::memory_order_acquire)-count+capacity)%capacity;
-        const int first=juce::jmin(count,capacity-start);
-        for(int ch=0;ch<2;++ch)
+
+        snapshot->setSize(2, count, false, false, true);
+        const int capacity = captureBuffer.getNumSamples();
+        const int start = (captureWrite.load(std::memory_order_acquire) - count + capacity) % capacity;
+        const int first = juce::jmin(count, capacity - start);
+        for (int ch = 0; ch < 2; ++ch)
         {
-            snapshot.copyFrom(ch,0,captureBuffer,ch,start,first);
-            if(first<count) snapshot.copyFrom(ch,first,captureBuffer,ch,0,count-first);
+            snapshot->copyFrom(ch, 0, captureBuffer, ch, start, first);
+            if (first < count)
+                snapshot->copyFrom(ch, first, captureBuffer, ch, 0, count - first);
         }
     }
-    juce::FileChooser chooser("Guardar los últimos 30 segundos procesados",
-        juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("EC Gospel Choir.wav"),"*.wav");
-    if(!chooser.browseForFileToSave(true)) return;
-    auto file=chooser.getResult().withFileExtension(".wav");
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::FileOutputStream> stream(file.createOutputStream());
-    if(!stream)
+
+    exportChooser = std::make_unique<juce::FileChooser>(
+        "Guardar los últimos 30 segundos procesados",
+        juce::File::getSpecialLocation(juce::File::userMusicDirectory)
+            .getChildFile("EC Gospel Choir.wav"),
+        "*.wav");
+
+    const auto flags = juce::FileBrowserComponent::saveMode
+                     | juce::FileBrowserComponent::canSelectFiles;
+    exportChooser->launchAsync(flags, [this, snapshot, count](const juce::FileChooser& chooser)
     {
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo crear el archivo de destino.");
-        return;
-    }
-    auto writer=wav.createWriterFor(std::move(stream),sampleRateHz,2,24,juce::StringPairArray{},0);
-    if(!writer || !writer->writeFromAudioSampleBuffer(snapshot,0,count))
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo escribir el WAV.");
-    else
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,"Exportación completada",
-            "Se guardaron "+juce::String(count)+" muestras procesadas en:\n"+file.getFullPathName());
+        auto file = chooser.getResult();
+        if (file.getFullPathName().isEmpty())
+            return;
+
+        file = file.withFileExtension(".wav");
+        juce::WavAudioFormat wav;
+        auto stream = file.createOutputStream();
+        if (!stream)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                "Exportar", "No se pudo crear el archivo de destino.");
+            return;
+        }
+
+        auto writer = wav.createWriterFor(stream.release(), sampleRateHz, 2, 24,
+                                          juce::StringPairArray{}, 0);
+        if (!writer || !writer->writeFromAudioSampleBuffer(*snapshot, 0, count))
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                "Exportar", "No se pudo escribir el WAV.");
+            return;
+        }
+
+        writer.reset(); // Finaliza y cierra el archivo WAV.
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,
+            "Exportación completada",
+            "Se guardaron " + juce::String(count) + " muestras procesadas en:\n"
+                + file.getFullPathName());
+    });
 }
 
 juce::AudioProcessorEditor* MeChoirProcessor::createEditor(){return new MeChoirEditor(*this);}

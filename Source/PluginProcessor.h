@@ -39,6 +39,7 @@ private:
     struct PitchVoice
     {
         std::vector<float> ring;
+        std::vector<float> windowTable;
         int write = 0;
         double phase = 0.0;
         void prepare(int size);

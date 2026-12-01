@@ -108,7 +108,7 @@ function updateNoteLabel(){document.getElementById('noteVal').textContent=noteNa
 function setHarmony(v){harmony=Number(v);setP('harmony',harmony);toast('Armonía: '+document.getElementById('harmonySel').selectedOptions[0].text);}
 function presetValue(id,v){const k=document.querySelector('[data-param="'+id+'"]');if(k){k.dataset.val=v;updateKnobVisual(k,v,Number(k.dataset.min),Number(k.dataset.max));displayValue(id,v);}setP(id,v);}
 function presetChoir(t){cmd('preset',t);if(t==='gospel'){presetValue('choirMix',75);presetValue('reverb',55);allVoicesOn();toast('Gospel Fuerte');}if(t==='suave'){presetValue('choirMix',40);presetValue('reverb',30);toast('Preset Suave');}if(t==='angel'){presetValue('choirMix',85);presetValue('reverb',80);presetValue('width',95);toast('Preset Angel');}}
-function testChoir(){toast('Canta o reproduce audio en la pista: el coro procesa la señal entrante en tiempo real.');}
+function testChoir(){if(bypassOn)toggleBypass();allVoicesOn();toast('Prueba lista: canta o reproduce audio para escuchar las seis voces en tiempo real.');}
 function exportChoir(){cmd('export');}
 setupKnobs();renderVoices();
 </script></body></html>

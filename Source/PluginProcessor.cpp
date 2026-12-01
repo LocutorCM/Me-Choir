@@ -41,7 +41,7 @@ void MeChoirProcessor::prepareToPlay(double sr,int block)
 {
     sampleRateHz=sr; maxBlock=juce::jmax(1,block);
     for(auto& v:pitchVoices) v.prepare(juce::jmax(4096,(int)(sr*0.18)));
-    wetBuffer.setSize(2,maxBlock * 4);
+    wetBuffer.setSize(2,juce::jmax(maxBlock,8192));
     captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
     captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
     juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
@@ -74,6 +74,17 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
     const float lowIntervals[6]={0,-5,-12,-19,-24,-31};
     const float noteSemis[7]={0,2,4,5,7,9,11};
     const float root=noteSemis[juce::jlimit(0,6,note)]+(octave-4.0f)*12.0f;
+    // Calculate pitch ratios once per block, not once per sample (lower CPU cost).
+    std::array<float,6> voiceRatios{};
+    for(int v=0;v<6;++v)
+    {
+        float interval=baseIntervals[v];
+        if(harmony==1) interval=0.0f;
+        else if(harmony==2) interval=thirdIntervals[v];
+        else if(harmony==3) interval=openIntervals[v];
+        else if(harmony==4) interval=lowIntervals[v];
+        voiceRatios[(size_t)v]=std::pow(2.0f,(interval+root)/12.0f);
+    }
     juce::dsp::Reverb::Parameters rp=reverb.getParameters(); rp.roomSize=juce::jlimit(0.1f,0.95f,0.1f + param(parameters,"reverbTime")*0.0085f); rp.damping=0.35f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; reverb.setParameters(rp);
     wetBuffer.clear(0,0,n); wetBuffer.clear(1,0,n);
     for(int s=0;s<n;++s)
@@ -87,15 +98,8 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
             for(int v=0;v<6;++v)
             {
                 if(param(parameters,voiceId(v,"On").toRawUTF8())<0.5f) continue;
-                float interval=baseIntervals[v];
-                if(harmony==1) interval=0;
-                else if(harmony==2) interval=thirdIntervals[v];
-                else if(harmony==3) interval=openIntervals[v];
-                else if(harmony==4) interval=lowIntervals[v];
                 // The selected note transposes the harmony reference; input tracking remains phase-coherent.
-                const float semis=interval + root;
-                const float ratio=std::pow(2.0f,semis/12.0f);
-                const float shifted=pitchVoices[(size_t)v].process(mono,ratio,sampleRateHz,delayMs);
+                const float shifted=pitchVoices[(size_t)v].process(mono,voiceRatios[(size_t)v],sampleRateHz,delayMs);
                 const float level=param(parameters,voiceId(v,"Vol").toRawUTF8())*0.01f*0.20f;
                 const float pan=clampPan(param(parameters,voiceId(v,"Pan").toRawUTF8())*0.01f*width);
                 const float angle=(pan+1.0f)*pi*0.25f;

@@ -1,7 +1,7 @@
-name: Build Me Choir - macOS 10.15 Intel
+name: Build EC Gospel Choir - macOS Intel
 on:
   push:
-    branches: [ main ]
+    branches: [ main, integrate-original-ec-gospel-choir-ui ]
   workflow_dispatch:
 jobs:
   build-mac-intel:
@@ -9,20 +9,23 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - run: git clone --depth 1 https://github.com/juce-framework/JUCE.git
-      - run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
-      - run: cmake --build build --config Release --parallel
-      - run: |
-          mkdir -p "Me-Choir-macOS-10.15-Intel"
-          cp -R "build/MeChoir_artefacts/Release/AU/Me Choir.component" "Me-Choir-macOS-10.15-Intel/"
-          cp -R "build/MeChoir_artefacts/Release/VST3/Me Choir.vst3" "Me-Choir-macOS-10.15-Intel/"
-          cp -R "build/MeChoir_artefacts/Release/Standalone/Me Choir.app" "Me-Choir-macOS-10.15-Intel/" || true
-          ditto -c -k --keepParent "Me-Choir-macOS-10.15-Intel" "Me-Choir-macOS-10.15-Intel-VST3-AU.zip"
+      - name: Install JUCE
+        run: git clone --depth 1 --branch 8.0.6 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
+      - name: Build
+        run: cmake --build build --config Release --parallel 3
+      - name: Package
+        run: |
+          mkdir -p "EC-Gospel-Choir-macOS-Intel"
+          cp -R "build/MeChoir_artefacts/Release/AU/EC Gospel Choir.component" "EC-Gospel-Choir-macOS-Intel/"
+          cp -R "build/MeChoir_artefacts/Release/VST3/EC Gospel Choir.vst3" "EC-Gospel-Choir-macOS-Intel/"
+          cp -R "build/MeChoir_artefacts/Release/Standalone/EC Gospel Choir.app" "EC-Gospel-Choir-macOS-Intel/" || true
+          test -d "EC-Gospel-Choir-macOS-Intel/EC Gospel Choir.vst3"
+          test -d "EC-Gospel-Choir-macOS-Intel/EC Gospel Choir.component"
+          ditto -c -k --keepParent "EC-Gospel-Choir-macOS-Intel" "EC-Gospel-Choir-macOS-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Me-Choir-macOS-10.15-Intel-VST3-AU
-          path: Me-Choir-macOS-10.15-Intel-VST3-AU.zip
+          name: EC-Gospel-Choir-macOS-Intel
+          path: EC-Gospel-Choir-macOS-Intel.zip
           retention-days: 30

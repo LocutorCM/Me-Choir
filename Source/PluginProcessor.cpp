@@ -2,233 +2,253 @@
 #include "PluginEditor.h"
 #include <cmath>
 
-//==============================================================================
+namespace
+{
+    constexpr float pi = 3.14159265358979323846f;
+    float param(juce::AudioProcessorValueTreeState& s, const char* id) { return s.getRawParameterValue(id)->load(); }
+    juce::String voiceId(int i, const char* suffix) { return "v" + juce::String(i + 1) + suffix; }
+    float clampPan(float p) { return juce::jlimit(-1.0f, 1.0f, p); }
+}
+
 MeChoirProcessor::MeChoirProcessor()
-    : AudioProcessor(BusesProperties()
-        .withInput("Input", juce::AudioChannelSet::stereo(), true)
-        .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters(*this, nullptr, "MeChoirParams", createParameterLayout())
+ : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
+                                  .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+   parameters(*this, nullptr, "ECGospelChoir", createParameterLayout())
 {
 }
 
-MeChoirProcessor::~MeChoirProcessor()
-{
-}
-
-//==============================================================================
 juce::AudioProcessorValueTreeState::ParameterLayout MeChoirProcessor::createParameterLayout()
 {
-    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
-
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("mix", "Mix", 0.0f, 1.0f, 0.8f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("voices", "Voices", 1.0f, 6.0f, 3.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("detune", "Detune", 0.0f, 30.0f, 8.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("rate", "Rate", 0.05f, 5.0f, 0.6f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("depth", "Depth", 0.0f, 1.0f, 0.4f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("input", "Input", -60.0f, 12.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>("output", "Output", -60.0f, 12.0f, 0.0f));
-
-    return { params.begin(), params.end() };
+    using F = juce::AudioParameterFloat;
+    using B = juce::AudioParameterBool;
+    using C = juce::AudioParameterChoice;
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
+    auto f=[&](const char* id,const char* name,float lo,float hi,float def){p.push_back(std::make_unique<F>(id,name,juce::NormalisableRange<float>(lo,hi),def));};
+    auto b=[&](const juce::String& id,const juce::String& name,bool def){p.push_back(std::make_unique<B>(id,name,def));};
+    f("mainMix","Mix Principal",0,100,80); f("mainVol","Vol Principal",0,100,85); f("mainPan","Pan Principal",-100,100,0);
+    b("mainMute","Mute Principal",false);
+    f("choirMix","Mix Coro",0,100,65); f("reverb","Reverb",0,100,45); f("reverbTime","Tiempo Reverb",0,100,36);
+    f("choirDelay","Delay Coro",0,100,20); f("width","Ancho Stereo",0,100,80); f("formant","Brillo Formante",0,100,50); b("bypass","Bypass",false);
+    p.push_back(std::make_unique<C>("note","Nota",juce::StringArray{"Do","Re","Mi","Fa","Sol","La","Si"},0));
+    p.push_back(std::make_unique<F>("octave","Octava",juce::NormalisableRange<float>(2,6,1),4));
+    p.push_back(std::make_unique<C>("harmony","Armonia",juce::StringArray{"Gospel","Unisono","Terceras","Abierto","Grave"},0));
+    const float vols[6]={80,80,85,85,90,90}, pans[6]={-30,30,-45,45,-15,15};
+    for(int i=0;i<6;++i){auto n=juce::String(i+1); f(("v"+n+"Vol").toRawUTF8(),("Voz "+n+" Vol").toRawUTF8(),0,100,vols[i]); f(("v"+n+"Pan").toRawUTF8(),("Voz "+n+" Pan").toRawUTF8(),-100,100,pans[i]); b("v"+n+"On","Voz "+n+" Activa",true);}
+    return {p.begin(),p.end()};
 }
 
-//==============================================================================
-const juce::String MeChoirProcessor::getName() const
+void MeChoirProcessor::prepareToPlay(double sr,int block)
 {
-    return JucePlugin_Name;
+    sampleRateHz=sr; maxBlock=juce::jmax(1,block);
+    for(auto& v:pitchVoices) v.prepare(juce::jmax(4096,(int)(sr*0.18)));
+    wetBuffer.setSize(2,juce::jmax(maxBlock,8192));
+    captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
+    captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
+    juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
+    reverb.setParameters(rp);
+    juce::dsp::ProcessSpec spec{sr,(juce::uint32)maxBlock,2}; reverb.prepare(spec); reverb.reset();
 }
 
-bool MeChoirProcessor::acceptsMidi() const
+bool MeChoirProcessor::isBusesLayoutSupported(const BusesLayout& l) const
 {
-    return false;
+    auto in=l.getMainInputChannelSet(), out=l.getMainOutputChannelSet();
+    return (in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo()) && out==in;
 }
 
-bool MeChoirProcessor::producesMidi() const
+void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&)
 {
-    return false;
-}
-
-bool MeChoirProcessor::isMidiEffect() const
-{
-    return false;
-}
-
-double MeChoirProcessor::getTailLengthSeconds() const
-{
-    return 0.0;
-}
-
-//==============================================================================
-// Programs - CORREGIDO
-int MeChoirProcessor::getNumPrograms()
-{
-    return 1;
-}
-
-int MeChoirProcessor::getCurrentProgram()
-{
-    return 0;
-}
-
-void MeChoirProcessor::setCurrentProgram(int index)
-{
-    juce::ignoreUnused(index);
-}
-
-const juce::String MeChoirProcessor::getProgramName(int index)
-{
-    juce::ignoreUnused(index);
-    return "Default";
-}
-
-void MeChoirProcessor::changeProgramName(int index, const juce::String& newName)
-{
-    juce::ignoreUnused(index, newName);
-}
-
-//==============================================================================
-void MeChoirProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
-{
-    juce::ignoreUnused(samplesPerBlock);
-    currentSampleRate = sampleRate;
-    for (auto& v : voices)
-    {
-        v.prepare(sampleRate, 50.0f);
-        v.lfoPhase = juce::Random::getSystemRandom().nextFloat();
-    }
-    smoothMix = 0.8f;
-}
-
-void MeChoirProcessor::releaseResources()
-{
-}
-
-bool MeChoirProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
-{
-    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
-        && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
-        return false;
-
-    if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
-        return false;
-
-    return true;
-}
-
-void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
-{
-    juce::ignoreUnused(midiMessages);
     juce::ScopedNoDenormals noDenormals;
-
-    auto totalInputChannels = getTotalNumInputChannels();
-    auto totalOutputChannels = getTotalNumOutputChannels();
-
-    for (auto i = totalInputChannels; i < totalOutputChannels; ++i)
-        buffer.clear(i, 0, buffer.getNumSamples());
-
-    float mix = parameters.getRawParameterValue("mix")->load();
-    float detune = parameters.getRawParameterValue("detune")->load();
-    float rate = parameters.getRawParameterValue("rate")->load();
-    float depth = parameters.getRawParameterValue("depth")->load();
-    float inputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue("input")->load());
-    float outputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue("output")->load());
-
-    // Smoothing del Mix para no hacer click
-    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    const int n=b.getNumSamples(), chans=getTotalNumInputChannels();
+    for(int c=chans;c<getTotalNumOutputChannels();++c)b.clear(c,0,n);
+    const bool bypass=param(parameters,"bypass")>0.5f;
+    const float mainMix=param(parameters,"mainMix")*0.01f, mainVol=param(parameters,"mainVol")*0.01f;
+    const float mainPan=param(parameters,"mainPan")*0.01f, choirMix=param(parameters,"choirMix")*0.01f;
+    const float wet=param(parameters,"reverb")*0.01f, width=param(parameters,"width")*0.01f;
+    const float delayMs=param(parameters,"choirDelay")*0.45f;
+    const float formant=param(parameters,"formant");
+    const int harmony=(int)param(parameters,"harmony"), note=(int)param(parameters,"note");
+    const float octave=param(parameters,"octave");
+    const float baseIntervals[6]={12,12,7,7,0,-12};
+    const float thirdIntervals[6]={0,4,7,12,16,19};
+    const float openIntervals[6]={12,7,0,-5,-12,-19};
+    const float lowIntervals[6]={0,-5,-12,-19,-24,-31};
+    const float noteSemis[7]={0,2,4,5,7,9,11};
+    const float root=noteSemis[juce::jlimit(0,6,note)]+(octave-4.0f)*12.0f;
+    // Calculate pitch ratios once per block, not once per sample (lower CPU cost).
+    std::array<float,6> voiceRatios{};
+    for(int v=0;v<6;++v)
     {
-        smoothMix += (mix - smoothMix) * 0.001f;
-
-        for (int channel = 0; channel < totalInputChannels; ++channel)
+        float interval=baseIntervals[v];
+        if(harmony==1) interval=0.0f;
+        else if(harmony==2) interval=thirdIntervals[v];
+        else if(harmony==3) interval=openIntervals[v];
+        else if(harmony==4) interval=lowIntervals[v];
+        voiceRatios[(size_t)v]=std::pow(2.0f,(interval+root)/12.0f);
+    }
+    juce::dsp::Reverb::Parameters rp=reverb.getParameters(); rp.roomSize=juce::jlimit(0.1f,0.95f,0.1f + param(parameters,"reverbTime")*0.0085f); rp.damping=0.35f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; reverb.setParameters(rp);
+    std::array<float,6> voiceLeft{},voiceRight{},voiceLevels{};
+    std::array<bool,6> voiceEnabled{};
+    for(int v=0;v<6;++v)
+    {
+        voiceEnabled[(size_t)v]=param(parameters,voiceId(v,"On").toRawUTF8())>=0.5f;
+        voiceLevels[(size_t)v]=param(parameters,voiceId(v,"Vol").toRawUTF8())*0.002f;
+        const float pan=clampPan(param(parameters,voiceId(v,"Pan").toRawUTF8())*0.01f*width);
+        const float angle=(pan+1.0f)*pi*0.25f;
+        voiceLeft[(size_t)v]=std::cos(angle);
+        voiceRight[(size_t)v]=std::sin(angle);
+    }
+    const float dryGain=(param(parameters,"mainMute")>0.5f?0.0f:mainMix*mainVol);
+    const float mainAngle=(clampPan(mainPan)+1.0f)*pi*0.25f;
+    const float dryPanL=mainPan>0?std::cos(mainAngle)*1.4142f:1.0f;
+    const float dryPanR=mainPan<0?std::sin(mainAngle)*1.4142f:1.0f;
+    wetBuffer.clear(0,0,n); wetBuffer.clear(1,0,n);
+    for(int s=0;s<n;++s)
+    {
+        const float l=b.getNumChannels()>0?b.getSample(0,s):0.0f;
+        const float r=b.getNumChannels()>1?b.getSample(1,s):l;
+        const float mono=0.5f*(l+r);
+        float choirL=0,choirR=0;
+        if(!bypass)
         {
-            float* channelData = buffer.getWritePointer(channel);
-            float in = channelData[sample] * inputGain;
-
-            // Voz original
-            float wet = in * 0.5f;
-
-            // 3 voces de coro
-            for (int v = 0; v < 3; ++v)
+            for(int v=0;v<6;++v)
             {
-                float detuneOffset = (v - 1) * detune * 0.1f; // -1, 0, +1
-                float delayMs = 15.0f + detuneOffset;
-                wet += voices[v].process(in, delayMs, rate * (1.0f + v * 0.23f), depth, currentSampleRate) * 0.35f;
+                if(!voiceEnabled[(size_t)v]) continue;
+                // The selected note transposes the harmony reference; input tracking remains phase-coherent.
+                const float shifted=pitchVoices[(size_t)v].process(mono,voiceRatios[(size_t)v],sampleRateHz,delayMs);
+                const float brightness=(formant-50.0f)/50.0f*0.45f;
+                const float shaped=shifted+(shifted-formantPrevious[(size_t)v])*brightness;
+                formantPrevious[(size_t)v]=shifted;
+                const float voice=shaped*voiceLevels[(size_t)v];
+                choirL+=voice*voiceLeft[(size_t)v]; choirR+=voice*voiceRight[(size_t)v];
             }
+        }
+        const float dryL=l*dryGain*dryPanL;
+        const float dryR=r*dryGain*dryPanR;
+        const float cGain=bypass?0.0f:choirMix;
+        wetBuffer.setSample(0,s,choirL*cGain);
+        wetBuffer.setSample(1,s,choirR*cGain);
+        b.setSample(0,s,dryL+choirL*cGain*(1.0f-wet));
+        if(b.getNumChannels()>1)b.setSample(1,s,dryR+choirR*cGain*(1.0f-wet));
+    }
+    if(!bypass && wet>0.0001f && b.getNumChannels()>1)
+    {
+        reverb.processStereo(wetBuffer.getWritePointer(0),wetBuffer.getWritePointer(1),n);
+        for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*wet);b.addSample(1,s,wetBuffer.getSample(1,s)*wet);}
+    }
+    // Non-blocking capture of the processed output for the Export action.
+    const juce::SpinLock::ScopedTryLockType captureTry(captureLock);
+    if(captureTry.isLocked() && captureBuffer.getNumSamples()>0)
+    {
+        const int capacity=captureBuffer.getNumSamples();
+        int write=captureWrite.load(std::memory_order_relaxed);
+        int count=captureCount.load(std::memory_order_relaxed);
+        for(int s=0;s<n;++s)
+        {
+            captureBuffer.setSample(0,write,b.getSample(0,s));
+            captureBuffer.setSample(1,write,b.getNumChannels()>1?b.getSample(1,s):b.getSample(0,s));
+            write=(write+1)%capacity;
+            count=juce::jmin(capacity,count+1);
+        }
+        captureWrite.store(write,std::memory_order_release);
+        captureCount.store(count,std::memory_order_release);
+    }
+}
 
-            float out = in * (1.0f - smoothMix) + wet * smoothMix;
-            channelData[sample] = out * outputGain;
+void MeChoirProcessor::setUiParameter(const juce::String& id,float value)
+{
+    if(auto* p=parameters.getParameter(id)){p->beginChangeGesture();p->setValueNotifyingHost(p->convertTo0to1(value));p->endChangeGesture();}
+}
+void MeChoirProcessor::applyPreset(const juce::String& preset)
+{
+    if(preset=="gospel"){setUiParameter("choirMix",75);setUiParameter("reverb",55);for(int i=0;i<6;++i)setUiParameter(voiceId(i,"On"),1);}
+    else if(preset=="suave"){setUiParameter("choirMix",40);setUiParameter("reverb",30);}
+    else if(preset=="angel"){setUiParameter("choirMix",85);setUiParameter("reverb",80);setUiParameter("width",95);}
+}
+void MeChoirProcessor::setVoiceGroup(const juce::String& cmd)
+{
+    int solo=-1;
+    if(cmd.startsWith("solo:")) solo=cmd.fromFirstOccurrenceOf("solo:",false,false).getIntValue();
+    for(int i=0;i<6;++i){bool on=cmd=="allOn"||(cmd=="only3"&&i<3)||(cmd=="sopranos"&&i<2)||(cmd=="bajos"&&i>=4)||(solo>=0&&i==solo);setUiParameter(voiceId(i,"On"),on?1.0f:0.0f);}
+}
+void MeChoirProcessor::exportLastCapture()
+{
+    juce::AudioBuffer<float> snapshot;
+    int count=0;
+    {
+        const juce::SpinLock::ScopedLockType lock(captureLock);
+        count=captureCount.load(std::memory_order_acquire);
+        if(count<=0)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Exportar pista con coro","Todavía no hay audio procesado. Reproduce o graba la voz y vuelve a pulsar Exportar.");
+            return;
+        }
+        snapshot.setSize(2,count,false,false,true);
+        const int capacity=captureBuffer.getNumSamples();
+        const int start=(captureWrite.load(std::memory_order_acquire)-count+capacity)%capacity;
+        const int first=juce::jmin(count,capacity-start);
+        for(int ch=0;ch<2;++ch)
+        {
+            snapshot.copyFrom(ch,0,captureBuffer,ch,start,first);
+            if(first<count) snapshot.copyFrom(ch,first,captureBuffer,ch,0,count-first);
         }
     }
-}
-
-//==============================================================================
-bool MeChoirProcessor::hasEditor() const
-{
-    return true;
-}
-
-juce::AudioProcessorEditor* MeChoirProcessor::createEditor()
-{
-    return new juce::GenericAudioProcessorEditor(*this);
-}
-
-//==============================================================================
-// State - CORREGIDO
-void MeChoirProcessor::getStateInformation(juce::MemoryBlock& destData)
-{
-    auto state = parameters.copyState();
-    std::unique_ptr<juce::XmlElement> xml(state.createXml());
-    copyXmlToBinary(*xml, destData);
-}
-
-void MeChoirProcessor::setStateInformation(const void* data, int sizeInBytes)
-{
-    std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
-    if (xmlState != nullptr)
+    juce::FileChooser chooser("Guardar los últimos 30 segundos procesados",
+        juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("EC Gospel Choir.wav"),"*.wav");
+    if(!chooser.browseForFileToSave(true)) return;
+    auto file=chooser.getResult().withFileExtension(".wav");
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::FileOutputStream> stream(file.createOutputStream());
+    if(!stream)
     {
-        if (xmlState->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xmlState));
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo crear el archivo de destino.");
+        return;
     }
+    auto writer=wav.createWriterFor(std::move(stream),sampleRateHz,2,24,juce::StringPairArray{},0);
+    if(!writer || !writer->writeFromAudioSampleBuffer(snapshot,0,count))
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo escribir el WAV.");
+    else
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,"Exportación completada",
+            "Se guardaron "+juce::String(count)+" muestras procesadas en:\n"+file.getFullPathName());
 }
 
-//==============================================================================
-void MeChoirProcessor::Voice::prepare(double sr, float maxDelayMs)
+juce::AudioProcessorEditor* MeChoirProcessor::createEditor(){return new MeChoirEditor(*this);}
+void MeChoirProcessor::getStateInformation(juce::MemoryBlock& dest){auto state=parameters.copyState();std::unique_ptr<juce::XmlElement> xml(state.createXml());copyXmlToBinary(*xml,dest);}
+void MeChoirProcessor::setStateInformation(const void* data,int size){std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data,size));if(xml&&xml->hasTagName(parameters.state.getType()))parameters.replaceState(juce::ValueTree::fromXml(*xml));}
+
+void MeChoirProcessor::PitchVoice::prepare(int size)
 {
-    int size = (int) (sr * maxDelayMs / 1000.0f) + 1024;
-    delayBuffer.assign(size, 0.0f);
-    writePos = 0;
-    lfoPhase = 0.0f;
+    ring.assign((size_t)size,0.0f);
+    windowTable.resize(2048);
+    for(size_t i=0;i<windowTable.size();++i)
+    {
+        const float p=(float)i/(float)(windowTable.size()-1);
+        windowTable[i]=0.5f-0.5f*std::cos(2.0f*pi*p);
+    }
+    write=0;phase=0.0;
 }
-
-float MeChoirProcessor::Voice::process(float input, float delayMs, float lfoRate, float lfoDepth, double sr)
+float MeChoirProcessor::PitchVoice::read(float delay) const
 {
-    if (delayBuffer.empty())
-        return input;
-
-    // LFO
-    lfoPhase += (float) (lfoRate / sr);
-    if (lfoPhase >= 1.0f)
-        lfoPhase -= 1.0f;
-    float lfo = std::sin(lfoPhase * 2.0f * 3.14159265f) * lfoDepth * 2.0f;
-
-    float totalDelayMs = juce::jlimit(0.5f, 45.0f, delayMs + lfo);
-    float delaySamples = (float) (totalDelayMs * sr / 1000.0f);
-
-    float readPos = (float) writePos - delaySamples;
-    while (readPos < 0)
-        readPos += (float) delayBuffer.size();
-
-    int idx0 = (int) readPos;
-    int idx1 = (idx0 + 1) % (int) delayBuffer.size();
-    float frac = readPos - (float) idx0;
-    float out = delayBuffer[idx0] * (1.0f - frac) + delayBuffer[idx1] * frac;
-
-    delayBuffer[writePos] = input;
-    writePos = (writePos + 1) % (int) delayBuffer.size();
-
-    return out;
+    if(ring.empty())return 0.0f;
+    float pos=(float)write-delay;while(pos<0)pos+=(float)ring.size();while(pos>=(float)ring.size())pos-=(float)ring.size();
+    int a=(int)pos,b=(a+1)%(int)ring.size();float f=pos-(float)a;
+    return ring[(size_t)a]*(1.0f-f)+ring[(size_t)b]*f;
 }
-
-//==============================================================================
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+float MeChoirProcessor::PitchVoice::process(float input,float ratio,double sr,float extraDelayMs)
 {
-    return new MeChoirProcessor();
+    if(ring.empty())return input;
+    ring[(size_t)write]=input;write=(write+1)%(int)ring.size();
+    const float window=(float)(sr*0.035), minDelay=(float)(sr*(0.012+extraDelayMs*0.001f));
+    const float diff=std::abs(1.0f-ratio);
+    if(diff<0.002f)return read(minDelay);
+    phase+=diff/window;if(phase>=1.0)phase-=std::floor(phase);
+    const float p1=(float)phase,p2=p1<0.5f?p1+0.5f:p1-0.5f;
+    auto delayFor=[&](float p){return minDelay+(ratio>1.0f?(1.0f-p):p)*window;};
+    const float tablePosition=p1*(float)(windowTable.size()-1);
+    const size_t tableIndex=(size_t)tablePosition;
+    const size_t nextIndex=juce::jmin(tableIndex+1,windowTable.size()-1);
+    const float tableFraction=tablePosition-(float)tableIndex;
+    const float w1=windowTable[tableIndex]+(windowTable[nextIndex]-windowTable[tableIndex])*tableFraction;
+    const float w2=1.0f-w1;
+    return read(delayFor(p1))*w1+read(delayFor(p2))*w2;
 }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new MeChoirProcessor();}

@@ -75,7 +75,7 @@ select{background:#000;color:#fff;border:1px solid #555;padding:9px;border-radiu
 <div class="card"><h3>⬇ Exportar</h3><button class="pbtn green" style="width:100%;padding:12px" onclick="exportChoir()">⬇ Exportar Pista con Coro</button><p style="font-size:12px;color:#aaa;margin-top:8px">El plugin entrega el audio procesado a tu DAW para grabarlo o exportarlo mediante Bounce.</p></div>
 <div id="toast"></div>
 <script>
-const native=(name,args)=>{try{const b=window.__JUCE__&&window.__JUCE__.backend;const fn=b&&typeof b.getNativeFunction==='function'?b.getNativeFunction(name):null;if(typeof fn==='function')return fn(...(args||[]));}catch(e){console.error('JUCE bridge:',name,e);}return null;};
+const nativePending=new Map();let nativePromiseId=0;const juceBackend=()=>window.__JUCE__&&window.__JUCE__.backend;if(juceBackend()&&juceBackend().addEventListener){juceBackend().addEventListener('__juce__complete',({promiseId,result})=>{const done=nativePending.get(promiseId);if(done){nativePending.delete(promiseId);done(result);}});}const native=(name,args)=>new Promise(resolve=>{try{const b=juceBackend();if(!b||!b.emitEvent){resolve(null);return;}const resultId=nativePromiseId++;nativePending.set(resultId,resolve);b.emitEvent('__juce__invoke',{name,params:Array.from(args||[]),resultId});}catch(e){console.error('JUCE bridge:',name,e);resolve(null);}});
 const setP=(id,v)=>native('setParameter',[id,Number(v)]);
 const cmd=(...a)=>native('command',a);
 let bypassOn=false,mainMuted=false,octave=4,note=0,harmony=0;

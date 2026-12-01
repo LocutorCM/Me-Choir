@@ -44,8 +44,6 @@ void MeChoirProcessor::prepareToPlay(double sr,int block)
     wetBuffer.setSize(2,maxBlock * 4);
     captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
     captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
-    captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
-    captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
     juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
     reverb.setParameters(rp);
     juce::dsp::ProcessSpec spec{sr,(juce::uint32)maxBlock,2}; reverb.prepare(spec); reverb.reset();
@@ -191,7 +189,7 @@ void MeChoirProcessor::exportLastCapture()
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo crear el archivo de destino.");
         return;
     }
-    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),sampleRateHz,2,24,juce::StringPairArray{},0));
+    auto writer=wav.createWriterFor(std::move(stream),sampleRateHz,2,24,juce::StringPairArray{},0);
     if(!writer || !writer->writeFromAudioSampleBuffer(snapshot,0,count))
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo escribir el WAV.");
     else

@@ -1,0 +1,28 @@
+name: Build Me Choir - macOS 10.15 Intel
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build-mac-intel:
+    name: Build VST3 + AU - macOS 10.15 Intel
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: git clone --depth 1 https://github.com/juce-framework/JUCE.git
+      - run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
+      - run: cmake --build build --config Release --parallel
+      - run: |
+          mkdir -p "Me-Choir-macOS-10.15-Intel"
+          cp -R "build/MeChoir_artefacts/Release/AU/Me Choir.component" "Me-Choir-macOS-10.15-Intel/"
+          cp -R "build/MeChoir_artefacts/Release/VST3/Me Choir.vst3" "Me-Choir-macOS-10.15-Intel/"
+          cp -R "build/MeChoir_artefacts/Release/Standalone/Me Choir.app" "Me-Choir-macOS-10.15-Intel/" || true
+          ditto -c -k --keepParent "Me-Choir-macOS-10.15-Intel" "Me-Choir-macOS-10.15-Intel-VST3-AU.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Me-Choir-macOS-10.15-Intel-VST3-AU
+          path: Me-Choir-macOS-10.15-Intel-VST3-AU.zip
+          retention-days: 30

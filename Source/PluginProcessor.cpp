@@ -27,7 +27,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MeChoirProcessor::createPara
     auto b=[&](const juce::String& id,const juce::String& name,bool def){p.push_back(std::make_unique<B>(id,name,def));};
     f("mainMix","Mix Principal",0,100,80); f("mainVol","Vol Principal",0,100,85); f("mainPan","Pan Principal",-100,100,0);
     b("mainMute","Mute Principal",false);
-    f("choirMix","Mix Coro",0,100,65); f("reverb","Reverb",0,100,45); f("reverbTime","Tiempo Reverb",0.3f,2.8f,1.2f);
+    f("choirMix","Mix Coro",0,100,65); f("reverb","Reverb",0,100,45); f("reverbTime","Tiempo Reverb",0,100,36);
     f("choirDelay","Delay Coro",0,100,20); f("width","Ancho Stereo",0,100,80); f("formant","Brillo Formante",0,100,50); b("bypass","Bypass",false);
     p.push_back(std::make_unique<C>("note","Nota",juce::StringArray{"Do","Re","Mi","Fa","Sol","La","Si"},0));
     p.push_back(std::make_unique<F>("octave","Octava",juce::NormalisableRange<float>(2,6,1),4));
@@ -41,7 +41,7 @@ void MeChoirProcessor::prepareToPlay(double sr,int block)
 {
     sampleRateHz=sr; maxBlock=juce::jmax(1,block);
     for(auto& v:pitchVoices) v.prepare(juce::jmax(4096,(int)(sr*0.18)));
-    wetBuffer.setSize(2,maxBlock);
+    wetBuffer.setSize(2,maxBlock * 4);
     juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
     reverb.setParameters(rp);
     juce::dsp::ProcessSpec spec{sr,(juce::uint32)maxBlock,2}; reverb.prepare(spec); reverb.reset();
@@ -73,8 +73,8 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
     const float noteSemis[7]={0,2,4,5,7,9,11};
     const float root=noteSemis[juce::jlimit(0,6,note)]+(octave-4.0f)*12.0f;
     const float formantDb=(formant-50.0f)*0.12f;
-    juce::dsp::Reverb::Parameters rp=reverb.getParameters(); rp.roomSize=juce::jlimit(0.1f,0.95f,param(parameters,"reverbTime")/2.8f); rp.damping=0.35f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; reverb.setParameters(rp);
-    wetBuffer.setSize(2,n,false,false,true); wetBuffer.clear();
+    juce::dsp::Reverb::Parameters rp=reverb.getParameters(); rp.roomSize=juce::jlimit(0.1f,0.95f,0.1f + param(parameters,"reverbTime")*0.0085f); rp.damping=0.35f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; reverb.setParameters(rp);
+    if(n>wetBuffer.getNumSamples()) { for(int ch=0;ch<chans;++ch) b.applyGain(ch,0,n,1.0f); }\n    wetBuffer.clear(0,0,n); wetBuffer.clear(1,0,n);
     for(int s=0;s<n;++s)
     {
         const float l=b.getNumChannels()>0?b.getSample(0,s):0.0f;

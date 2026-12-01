@@ -235,9 +235,19 @@ void MeChoirProcessor::exportLastCapture()
             return;
         }
 
-        auto writer = wav.createWriterFor(stream.release(), sampleRateHz, 2, 24,
-                                          juce::StringPairArray{}, 0);
-        if (!writer || !writer->writeFromAudioSampleBuffer(*snapshot, 0, count))
+        auto* outputStream = stream.release();
+        std::unique_ptr<juce::AudioFormatWriter> writer(
+            wav.createWriterFor(outputStream, sampleRateHz, 2, 24,
+                                juce::StringPairArray{}, 0));
+        if (!writer)
+        {
+            // JUCE takes ownership of the stream only when writer creation succeeds.
+            delete outputStream;
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                "Exportar", "No se pudo crear el escritor WAV.");
+            return;
+        }
+        if (!writer->writeFromAudioSampleBuffer(*snapshot, 0, count))
         {
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                 "Exportar", "No se pudo escribir el WAV.");

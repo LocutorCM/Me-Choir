@@ -21,6 +21,8 @@ juce_add_plugin(MeChoir
 # The repository currently ships a placeholder HTML page. The processor uses
 # JUCE's parameter editor until the real artwork/UI is supplied; this avoids
 # building an unused WebKit view and keeps every control connected to APVTS.
+juce_generate_juce_header(MeChoir)
+
 target_sources(MeChoir PRIVATE Source/PluginProcessor.cpp)
 target_compile_definitions(MeChoir PRIVATE
     JUCE_WEB_BROWSER=0

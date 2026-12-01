@@ -104,6 +104,7 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
     // Hosts may occasionally deliver a block larger than prepareToPlay's hint.
     // Never write past the preallocated scratch buffer on the real-time thread.
     const bool canProcessReverb = n <= wetBuffer.getNumSamples();
+    const float effectiveWet = canProcessReverb ? wet : 0.0f;
     if(canProcessReverb)
     {
         wetBuffer.clear(0,0,n);
@@ -137,13 +138,13 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
             wetBuffer.setSample(0,s,choirL*cGain);
             wetBuffer.setSample(1,s,choirR*cGain);
         }
-        b.setSample(0,s,dryL+choirL*cGain*(1.0f-wet));
-        if(b.getNumChannels()>1)b.setSample(1,s,dryR+choirR*cGain*(1.0f-wet));
+        b.setSample(0,s,dryL+choirL*cGain*(1.0f-effectiveWet));
+        if(b.getNumChannels()>1)b.setSample(1,s,dryR+choirR*cGain*(1.0f-effectiveWet));
     }
-    if(canProcessReverb && !bypass && wet>0.0001f && b.getNumChannels()>1)
+    if(canProcessReverb && !bypass && effectiveWet>0.0001f && b.getNumChannels()>1)
     {
         reverb.processStereo(wetBuffer.getWritePointer(0),wetBuffer.getWritePointer(1),n);
-        for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*wet);b.addSample(1,s,wetBuffer.getSample(1,s)*wet);}
+        for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*effectiveWet);b.addSample(1,s,wetBuffer.getSample(1,s)*effectiveWet);}
     }
     // Non-blocking capture of the processed output for the Export action.
     const juce::SpinLock::ScopedTryLockType captureTry(captureLock);

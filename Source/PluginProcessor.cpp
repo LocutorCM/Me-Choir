@@ -101,7 +101,14 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
     const float mainAngle=(clampPan(mainPan)+1.0f)*pi*0.25f;
     const float dryPanL=mainPan>0?std::cos(mainAngle)*1.4142f:1.0f;
     const float dryPanR=mainPan<0?std::sin(mainAngle)*1.4142f:1.0f;
-    wetBuffer.clear(0,0,n); wetBuffer.clear(1,0,n);
+    // Hosts may occasionally deliver a block larger than prepareToPlay's hint.
+    // Never write past the preallocated scratch buffer on the real-time thread.
+    const bool canProcessReverb = n <= wetBuffer.getNumSamples();
+    if(canProcessReverb)
+    {
+        wetBuffer.clear(0,0,n);
+        wetBuffer.clear(1,0,n);
+    }
     for(int s=0;s<n;++s)
     {
         const float l=b.getNumChannels()>0?b.getSample(0,s):0.0f;
@@ -125,12 +132,15 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
         const float dryL=l*dryGain*dryPanL;
         const float dryR=r*dryGain*dryPanR;
         const float cGain=bypass?0.0f:choirMix;
-        wetBuffer.setSample(0,s,choirL*cGain);
-        wetBuffer.setSample(1,s,choirR*cGain);
+        if(canProcessReverb)
+        {
+            wetBuffer.setSample(0,s,choirL*cGain);
+            wetBuffer.setSample(1,s,choirR*cGain);
+        }
         b.setSample(0,s,dryL+choirL*cGain*(1.0f-wet));
         if(b.getNumChannels()>1)b.setSample(1,s,dryR+choirR*cGain*(1.0f-wet));
     }
-    if(!bypass && wet>0.0001f && b.getNumChannels()>1)
+    if(canProcessReverb && !bypass && wet>0.0001f && b.getNumChannels()>1)
     {
         reverb.processStereo(wetBuffer.getWritePointer(0),wetBuffer.getWritePointer(1),n);
         for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*wet);b.addSample(1,s,wetBuffer.getSample(1,s)*wet);}

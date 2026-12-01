@@ -92,9 +92,9 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
                 else if(harmony==3) interval=openIntervals[v];
                 else if(harmony==4) interval=lowIntervals[v];
                 // The selected note transposes the harmony reference; input tracking remains phase-coherent.
-                const float semis=interval + (root-noteSemis[0])*0.0f;
+                const float semis=interval + root;
                 const float ratio=std::pow(2.0f,semis/12.0f);
-                const float shifted=pitchVoices[(size_t)v].process(mono,ratio,sampleRateHz);
+                const float shifted=pitchVoices[(size_t)v].process(mono,ratio,sampleRateHz,delayMs);
                 const float level=param(parameters,voiceId(v,"Vol").toRawUTF8())*0.01f*0.20f;
                 const float pan=clampPan(param(parameters,voiceId(v,"Pan").toRawUTF8())*0.01f*width);
                 const float angle=(pan+1.0f)*pi*0.25f;
@@ -132,7 +132,9 @@ void MeChoirProcessor::applyPreset(const juce::String& preset)
 }
 void MeChoirProcessor::setVoiceGroup(const juce::String& cmd)
 {
-    for(int i=0;i<6;++i){bool on=cmd=="allOn"||(cmd=="only3"&&i<3)||(cmd=="sopranos"&&i<2)||(cmd=="bajos"&&i>=4);setUiParameter(voiceId(i,"On"),on?1.0f:0.0f);}
+    int solo=-1;
+    if(cmd.startsWith("solo:")) solo=cmd.fromFirstOccurrenceOf("solo:",false,false).getIntValue();
+    for(int i=0;i<6;++i){bool on=cmd=="allOn"||(cmd=="only3"&&i<3)||(cmd=="sopranos"&&i<2)||(cmd=="bajos"&&i>=4)||(solo>=0&&i==solo);setUiParameter(voiceId(i,"On"),on?1.0f:0.0f);}
 }
 void MeChoirProcessor::exportLastCapture()
 {
@@ -152,11 +154,11 @@ float MeChoirProcessor::PitchVoice::read(float delay) const
     int a=(int)pos,b=(a+1)%(int)ring.size();float f=pos-(float)a;
     return ring[(size_t)a]*(1.0f-f)+ring[(size_t)b]*f;
 }
-float MeChoirProcessor::PitchVoice::process(float input,float ratio,double sr)
+float MeChoirProcessor::PitchVoice::process(float input,float ratio,double sr,float extraDelayMs)
 {
     if(ring.empty())return input;
     ring[(size_t)write]=input;write=(write+1)%(int)ring.size();
-    const float window=(float)(sr*0.035), minDelay=(float)(sr*0.012);
+    const float window=(float)(sr*0.035), minDelay=(float)(sr*(0.012+extraDelayMs*0.001f));
     const float diff=std::abs(1.0f-ratio);
     if(diff<0.002f)return read(minDelay);
     phase+=diff/window;if(phase>=1.0)phase-=std::floor(phase);

@@ -20,10 +20,11 @@ jobs:
       - name: Package
         run: |
           mkdir -p "EC-Gospel-Choir-macOS-Intel"
-          cp -R "build/MeChoir_artefacts/Release/AU/EC Gospel Choir.component" "EC-Gospel-Choir-macOS-Intel/" || true
+          cp -R "build/MeChoir_artefacts/Release/AU/EC Gospel Choir.component" "EC-Gospel-Choir-macOS-Intel/"
           cp -R "build/MeChoir_artefacts/Release/VST3/EC Gospel Choir.vst3" "EC-Gospel-Choir-macOS-Intel/"
           cp -R "build/MeChoir_artefacts/Release/Standalone/EC Gospel Choir.app" "EC-Gospel-Choir-macOS-Intel/" || true
           test -d "EC-Gospel-Choir-macOS-Intel/EC Gospel Choir.vst3"
+          test -d "EC-Gospel-Choir-macOS-Intel/EC Gospel Choir.component"
           ditto -c -k --keepParent "EC-Gospel-Choir-macOS-Intel" "EC-Gospel-Choir-macOS-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:

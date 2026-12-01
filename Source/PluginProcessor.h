@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <vector>
+#include <atomic>
 
 class MeChoirProcessor : public juce::AudioProcessor
 {
@@ -47,6 +48,11 @@ private:
     std::array<PitchVoice, 6> pitchVoices;
     juce::dsp::Reverb reverb;
     juce::AudioBuffer<float> wetBuffer;
+    juce::AudioBuffer<float> captureBuffer;
+    juce::SpinLock captureLock;
+    std::atomic<int> captureWrite{0};
+    std::atomic<int> captureCount{0};
+    std::array<float, 6> formantPrevious{};
     double sampleRateHz = 44100.0;
     int maxBlock = 512;
     juce::File lastExportFolder;

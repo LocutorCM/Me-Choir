@@ -11,167 +11,156 @@ MeChoirProcessor::MeChoirProcessor()
 {
 }
 
-MeChoirProcessor::~MeChoirProcessor()
-{
-}
+MeChoirProcessor::~MeChoirProcessor() = default;
 
 //==============================================================================
 juce::AudioProcessorValueTreeState::ParameterLayout MeChoirProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
-
     params.push_back(std::make_unique<juce::AudioParameterFloat>("mix", "Mix", 0.0f, 1.0f, 0.8f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("voices", "Voices", 1.0f, 6.0f, 3.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("detune", "Detune", 0.0f, 30.0f, 8.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("rate", "Rate", 0.05f, 5.0f, 0.6f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("depth", "Depth", 0.0f, 1.0f, 0.4f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>("reverb", "Reverb", 0.0f, 1.0f, 0.15f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("input", "Input", -60.0f, 12.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>("output", "Output", -60.0f, 12.0f, 0.0f));
-
     return { params.begin(), params.end() };
 }
 
 //==============================================================================
-const juce::String MeChoirProcessor::getName() const
-{
-    return JucePlugin_Name;
-}
+const juce::String MeChoirProcessor::getName() const { return JucePlugin_Name; }
+bool MeChoirProcessor::acceptsMidi() const { return false; }
+bool MeChoirProcessor::producesMidi() const { return false; }
+bool MeChoirProcessor::isMidiEffect() const { return false; }
+double MeChoirProcessor::getTailLengthSeconds() const { return 2.5; }
 
-bool MeChoirProcessor::acceptsMidi() const
-{
-    return false;
-}
-
-bool MeChoirProcessor::producesMidi() const
-{
-    return false;
-}
-
-bool MeChoirProcessor::isMidiEffect() const
-{
-    return false;
-}
-
-double MeChoirProcessor::getTailLengthSeconds() const
-{
-    return 0.0;
-}
-
-//==============================================================================
-// Programs - CORREGIDO
-int MeChoirProcessor::getNumPrograms()
-{
-    return 1;
-}
-
-int MeChoirProcessor::getCurrentProgram()
-{
-    return 0;
-}
-
-void MeChoirProcessor::setCurrentProgram(int index)
-{
-    juce::ignoreUnused(index);
-}
-
-const juce::String MeChoirProcessor::getProgramName(int index)
-{
-    juce::ignoreUnused(index);
-    return "Default";
-}
-
-void MeChoirProcessor::changeProgramName(int index, const juce::String& newName)
-{
-    juce::ignoreUnused(index, newName);
-}
+int MeChoirProcessor::getNumPrograms() { return 1; }
+int MeChoirProcessor::getCurrentProgram() { return 0; }
+void MeChoirProcessor::setCurrentProgram(int index) { juce::ignoreUnused(index); }
+const juce::String MeChoirProcessor::getProgramName(int index) { juce::ignoreUnused(index); return "Default"; }
+void MeChoirProcessor::changeProgramName(int index, const juce::String& newName) { juce::ignoreUnused(index, newName); }
 
 //==============================================================================
 void MeChoirProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     juce::ignoreUnused(samplesPerBlock);
     currentSampleRate = sampleRate;
-    for (auto& v : voices)
-    {
-        v.prepare(sampleRate, 50.0f);
-        v.lfoPhase = juce::Random::getSystemRandom().nextFloat();
-    }
-    smoothMix = 0.8f;
+
+    for (int v = 0; v < maxChoirVoices; ++v)
+        for (int ch = 0; ch < 2; ++ch)
+            voices[(size_t) v][(size_t) ch].prepare(sampleRate, 60.0f,
+                (float) v / (float) maxChoirVoices + (ch == 0 ? 0.0f : 0.13f));
+
+    reverb.setSampleRate(sampleRate);
+    juce::Reverb::Parameters reverbParams;
+    reverbParams.roomSize = 0.62f;
+    reverbParams.damping = 0.42f;
+    reverbParams.wetLevel = 0.15f;
+    reverbParams.dryLevel = 1.0f;
+    reverbParams.width = 0.9f;
+    reverbParams.freezeMode = 0.0f;
+    reverb.setParameters(reverbParams);
+
+    smoothMix = parameters.getRawParameterValue("mix")->load();
+    smoothInputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue("input")->load());
+    smoothOutputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue("output")->load());
 }
 
 void MeChoirProcessor::releaseResources()
 {
+    reverb.reset();
 }
 
 bool MeChoirProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
-    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
-        && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+    const auto output = layouts.getMainOutputChannelSet();
+    if (output != juce::AudioChannelSet::mono() && output != juce::AudioChannelSet::stereo())
         return false;
-
-    if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
-        return false;
-
-    return true;
+    return output == layouts.getMainInputChannelSet();
 }
 
+//==============================================================================
 void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ignoreUnused(midiMessages);
     juce::ScopedNoDenormals noDenormals;
 
-    auto totalInputChannels = getTotalNumInputChannels();
-    auto totalOutputChannels = getTotalNumOutputChannels();
+    const int inputChannels = getTotalNumInputChannels();
+    const int outputChannels = getTotalNumOutputChannels();
+    const int numSamples = buffer.getNumSamples();
 
-    for (auto i = totalInputChannels; i < totalOutputChannels; ++i)
-        buffer.clear(i, 0, buffer.getNumSamples());
+    for (int ch = inputChannels; ch < outputChannels; ++ch)
+        buffer.clear(ch, 0, numSamples);
 
-    float mix = parameters.getRawParameterValue("mix")->load();
-    float detune = parameters.getRawParameterValue("detune")->load();
-    float rate = parameters.getRawParameterValue("rate")->load();
-    float depth = parameters.getRawParameterValue("depth")->load();
-    float inputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue("input")->load());
-    float outputGain = juce::Decibels::decibelsToGain(parameters.getRawParameterValue("output")->load());
+    const float targetMix = parameters.getRawParameterValue("mix")->load();
+    const int activeVoices = juce::jlimit(1, maxChoirVoices,
+        (int) std::round(parameters.getRawParameterValue("voices")->load()));
+    const float detune = parameters.getRawParameterValue("detune")->load();
+    const float rate = parameters.getRawParameterValue("rate")->load();
+    const float depth = parameters.getRawParameterValue("depth")->load();
+    const float reverbAmount = parameters.getRawParameterValue("reverb")->load();
+    const float targetInputGain = juce::Decibels::decibelsToGain(
+        parameters.getRawParameterValue("input")->load());
+    const float targetOutputGain = juce::Decibels::decibelsToGain(
+        parameters.getRawParameterValue("output")->load());
 
-    // Smoothing del Mix para no hacer click
-    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    auto reverbParams = reverb.getParameters();
+    reverbParams.wetLevel = reverbAmount * 0.35f;
+    reverb.setParameters(reverbParams);
+
+    for (int ch = 0; ch < inputChannels; ++ch)
     {
-        smoothMix += (mix - smoothMix) * 0.001f;
+        float* data = buffer.getWritePointer(ch);
 
-        for (int channel = 0; channel < totalInputChannels; ++channel)
+        for (int sample = 0; sample < numSamples; ++sample)
         {
-            float* channelData = buffer.getWritePointer(channel);
-            float in = channelData[sample] * inputGain;
+            // Short parameter ramps prevent zipper noise and clicks.
+            smoothMix += (targetMix - smoothMix) * 0.0025f;
+            smoothInputGain += (targetInputGain - smoothInputGain) * 0.0025f;
+            smoothOutputGain += (targetOutputGain - smoothOutputGain) * 0.0025f;
 
-            // Voz original
-            float wet = in * 0.5f;
+            const float input = data[sample] * smoothInputGain;
+            float choir = 0.0f;
 
-            // 3 voces de coro
-            for (int v = 0; v < 3; ++v)
+            for (int v = 0; v < activeVoices; ++v)
             {
-                float detuneOffset = (v - 1) * detune * 0.1f; // -1, 0, +1
-                float delayMs = 15.0f + detuneOffset;
-                wet += voices[v].process(in, delayMs, rate * (1.0f + v * 0.23f), depth, currentSampleRate) * 0.35f;
+                // Staggered delay times and LFO phases create a wider, less mechanical
+                // ensemble/choir effect. Each stereo channel has its own delay memory.
+                const float voicePosition = (float) v - ((float) (activeVoices - 1) * 0.5f);
+                const float baseDelayMs = 13.0f + (float) v * 2.1f
+                    + voicePosition * detune * 0.035f;
+                const float voiceRate = rate * (1.0f + (float) v * 0.035f);
+
+                choir += voices[(size_t) v][(size_t) ch].process(
+                    input, baseDelayMs, voiceRate, depth * 3.5f, currentSampleRate);
             }
 
-            float out = in * (1.0f - smoothMix) + wet * smoothMix;
-            channelData[sample] = out * outputGain;
+            choir /= (float) activeVoices;
+            const float effected = input * (1.0f - smoothMix) + choir * smoothMix;
+            data[sample] = effected * smoothOutputGain;
         }
     }
+
+    // Reverb is applied after the ensemble stage, preserving stereo separation.
+    if (buffer.getNumChannels() >= 2)
+        reverb.processStereo(buffer.getWritePointer(0), buffer.getWritePointer(1), numSamples);
+    else if (buffer.getNumChannels() == 1)
+        reverb.processMono(buffer.getWritePointer(0), numSamples);
 }
 
 //==============================================================================
-bool MeChoirProcessor::hasEditor() const
-{
-    return true;
-}
+bool MeChoirProcessor::hasEditor() const { return true; }
 
 juce::AudioProcessorEditor* MeChoirProcessor::createEditor()
 {
+    // The repository currently contains only a placeholder HTML page, not the
+    // supplied V3 artwork. Use JUCE's parameter editor so every DSP parameter
+    // is visible and automatable instead of showing a non-functional mock UI.
     return new juce::GenericAudioProcessorEditor(*this);
 }
 
 //==============================================================================
-// State - CORREGIDO
 void MeChoirProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
@@ -182,49 +171,47 @@ void MeChoirProcessor::getStateInformation(juce::MemoryBlock& destData)
 void MeChoirProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
-    if (xmlState != nullptr)
-    {
-        if (xmlState->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xmlState));
-    }
+    if (xmlState != nullptr && xmlState->hasTagName(parameters.state.getType()))
+        parameters.replaceState(juce::ValueTree::fromXml(*xmlState));
 }
 
 //==============================================================================
-void MeChoirProcessor::Voice::prepare(double sr, float maxDelayMs)
+void MeChoirProcessor::Voice::prepare(double sampleRate, float maxDelayMs, float phaseOffset)
 {
-    int size = (int) (sr * maxDelayMs / 1000.0f) + 1024;
-    delayBuffer.assign(size, 0.0f);
+    const int size = juce::jmax(2, (int) std::ceil(sampleRate * maxDelayMs / 1000.0) + 2);
+    delayBuffer.assign((size_t) size, 0.0f);
     writePos = 0;
-    lfoPhase = 0.0f;
+    lfoPhase = phaseOffset - std::floor(phaseOffset);
 }
 
-float MeChoirProcessor::Voice::process(float input, float delayMs, float lfoRate, float lfoDepth, double sr)
+float MeChoirProcessor::Voice::process(float input, float baseDelayMs, float lfoRate,
+                                       float modulationDepthMs, double sampleRate)
 {
-    if (delayBuffer.empty())
+    if (delayBuffer.empty() || sampleRate <= 0.0)
         return input;
 
-    // LFO
-    lfoPhase += (float) (lfoRate / sr);
-    if (lfoPhase >= 1.0f)
-        lfoPhase -= 1.0f;
-    float lfo = std::sin(lfoPhase * 2.0f * 3.14159265f) * lfoDepth * 2.0f;
+    lfoPhase += lfoRate / (float) sampleRate;
+    lfoPhase -= std::floor(lfoPhase);
 
-    float totalDelayMs = juce::jlimit(0.5f, 45.0f, delayMs + lfo);
-    float delaySamples = (float) (totalDelayMs * sr / 1000.0f);
+    const float lfo = std::sin(lfoPhase * juce::MathConstants<float>::twoPi);
+    const float delayMs = juce::jlimit(2.0f, 55.0f,
+        baseDelayMs + lfo * modulationDepthMs);
+    const float delaySamples = delayMs * (float) sampleRate / 1000.0f;
 
-    float readPos = (float) writePos - delaySamples;
-    while (readPos < 0)
-        readPos += (float) delayBuffer.size();
+    float readPosition = (float) writePos - delaySamples;
+    const float bufferSize = (float) delayBuffer.size();
+    while (readPosition < 0.0f)
+        readPosition += bufferSize;
 
-    int idx0 = (int) readPos;
-    int idx1 = (idx0 + 1) % (int) delayBuffer.size();
-    float frac = readPos - (float) idx0;
-    float out = delayBuffer[idx0] * (1.0f - frac) + delayBuffer[idx1] * frac;
+    const int index0 = juce::jlimit(0, (int) delayBuffer.size() - 1, (int) readPosition);
+    const int index1 = (index0 + 1) % (int) delayBuffer.size();
+    const float fraction = readPosition - (float) index0;
+    const float output = delayBuffer[(size_t) index0] * (1.0f - fraction)
+                       + delayBuffer[(size_t) index1] * fraction;
 
-    delayBuffer[writePos] = input;
+    delayBuffer[(size_t) writePos] = input;
     writePos = (writePos + 1) % (int) delayBuffer.size();
-
-    return out;
+    return output;
 }
 
 //==============================================================================

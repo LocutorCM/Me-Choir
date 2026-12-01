@@ -34,7 +34,7 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
 
     webView = std::make_unique<juce::WebBrowserComponent>(options);
     addAndMakeVisible(*webView);
-    webView->goToURL("file://" + page.getFullPathName());
+    webView->goToURL(juce::URL(page).toString(true));
 }
 void MeChoirEditor::resized()
 {

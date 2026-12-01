@@ -105,48 +105,59 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     const float targetOutputGain = juce::Decibels::decibelsToGain(
         parameters.getRawParameterValue("output")->load());
 
+    // The interval set mirrors the harmony voicings already present in ChoirDSP.h.
+    static constexpr std::array<float, maxChoirVoices> intervals
+        { 4.0f, -4.0f, 7.0f, -5.0f, 12.0f, -12.0f };
+    static constexpr std::array<float, maxChoirVoices> pan
+        { -0.65f, 0.65f, -0.35f, 0.35f, -0.85f, 0.85f };
+
     auto reverbParams = reverb.getParameters();
-    reverbParams.wetLevel = reverbAmount * 0.35f;
+    reverbParams.wetLevel = reverbAmount * 0.4f;
     reverb.setParameters(reverbParams);
 
-    for (int ch = 0; ch < inputChannels; ++ch)
+    auto* left = buffer.getWritePointer(0);
+    auto* right = outputChannels > 1 ? buffer.getWritePointer(1) : left;
+
+    for (int sample = 0; sample < numSamples; ++sample)
     {
-        float* data = buffer.getWritePointer(ch);
+        const float inputL = left[sample] * smoothInputGain;
+        const float inputR = inputChannels > 1 ? right[sample] * smoothInputGain : inputL;
 
-        for (int sample = 0; sample < numSamples; ++sample)
+        smoothMix += (targetMix - smoothMix) * 0.0025f;
+        smoothInputGain += (targetInputGain - smoothInputGain) * 0.0025f;
+        smoothOutputGain += (targetOutputGain - smoothOutputGain) * 0.0025f;
+
+        float wetL = 0.0f;
+        float wetR = 0.0f;
+
+        for (int v = 0; v < activeVoices; ++v)
         {
-            // Short parameter ramps prevent zipper noise and clicks.
-            smoothMix += (targetMix - smoothMix) * 0.0025f;
-            smoothInputGain += (targetInputGain - smoothInputGain) * 0.0025f;
-            smoothOutputGain += (targetOutputGain - smoothOutputGain) * 0.0025f;
+            const float voiceDetune = ((v % 2) == 0 ? -1.0f : 1.0f)
+                * detune * (0.45f + 0.08f * (float) v);
+            const float voiceL = voices[(size_t) v][0].process(
+                inputL, intervals[(size_t) v], voiceDetune - 1.5f,
+                rate, depth, currentSampleRate);
+            const float voiceR = voices[(size_t) v][1].process(
+                inputR, intervals[(size_t) v], voiceDetune + 1.5f,
+                rate, depth, currentSampleRate);
 
-            const float input = data[sample] * smoothInputGain;
-            float choir = 0.0f;
-
-            for (int v = 0; v < activeVoices; ++v)
-            {
-                // Staggered delay times and LFO phases create a wider, less mechanical
-                // ensemble/choir effect. Each stereo channel has its own delay memory.
-                const float voicePosition = (float) v - ((float) (activeVoices - 1) * 0.5f);
-                const float baseDelayMs = 13.0f + (float) v * 2.1f
-                    + voicePosition * detune * 0.035f;
-                const float voiceRate = rate * (1.0f + (float) v * 0.035f);
-
-                choir += voices[(size_t) v][(size_t) ch].process(
-                    input, baseDelayMs, voiceRate, depth * 3.5f, currentSampleRate);
-            }
-
-            choir /= (float) activeVoices;
-            const float effected = input * (1.0f - smoothMix) + choir * smoothMix;
-            data[sample] = effected * smoothOutputGain;
+            const float p = pan[(size_t) v];
+            wetL += voiceL * (p > 0.0f ? 1.0f - p * 0.38f : 1.0f);
+            wetR += voiceR * (p < 0.0f ? 1.0f + p * 0.38f : 1.0f);
         }
+
+        const float normaliser = 1.0f / (float) activeVoices;
+        const float dryL = inputL * (1.0f - smoothMix);
+        const float dryR = inputR * (1.0f - smoothMix);
+        left[sample] = (dryL + wetL * normaliser * smoothMix) * smoothOutputGain;
+        if (outputChannels > 1)
+            right[sample] = (dryR + wetR * normaliser * smoothMix) * smoothOutputGain;
     }
 
-    // Reverb is applied after the ensemble stage, preserving stereo separation.
-    if (buffer.getNumChannels() >= 2)
-        reverb.processStereo(buffer.getWritePointer(0), buffer.getWritePointer(1), numSamples);
-    else if (buffer.getNumChannels() == 1)
-        reverb.processMono(buffer.getWritePointer(0), numSamples);
+    if (outputChannels > 1)
+        reverb.processStereo(left, right, numSamples);
+    else
+        reverb.processMono(left, numSamples);
 }
 
 //==============================================================================
@@ -176,42 +187,70 @@ void MeChoirProcessor::setStateInformation(const void* data, int sizeInBytes)
 }
 
 //==============================================================================
-void MeChoirProcessor::Voice::prepare(double sampleRate, float maxDelayMs, float phaseOffset)
+void MeChoirProcessor::Voice::prepare(double sampleRate, float bufferMs, float phaseOffset)
 {
-    const int size = juce::jmax(2, (int) std::ceil(sampleRate * maxDelayMs / 1000.0) + 2);
+    const int size = juce::jmax(4, (int) std::ceil(sampleRate * bufferMs / 1000.0) + 4);
     delayBuffer.assign((size_t) size, 0.0f);
     writePos = 0;
+    grainPhase = phaseOffset - std::floor(phaseOffset);
     lfoPhase = phaseOffset - std::floor(phaseOffset);
 }
 
-float MeChoirProcessor::Voice::process(float input, float baseDelayMs, float lfoRate,
-                                       float modulationDepthMs, double sampleRate)
+float MeChoirProcessor::Voice::readInterpolated(float delaySamples) const
+{
+    const float size = (float) delayBuffer.size();
+    float position = (float) writePos - delaySamples;
+    while (position < 0.0f)
+        position += size;
+    while (position >= size)
+        position -= size;
+
+    const int index0 = (int) position;
+    const int index1 = (index0 + 1) % (int) delayBuffer.size();
+    const float fraction = position - (float) index0;
+    return delayBuffer[(size_t) index0] * (1.0f - fraction)
+         + delayBuffer[(size_t) index1] * fraction;
+}
+
+float MeChoirProcessor::Voice::process(float input, float semitones, float detuneCents,
+                                       float vibratoRate, float vibratoDepth, double sampleRate)
 {
     if (delayBuffer.empty() || sampleRate <= 0.0)
         return input;
 
-    lfoPhase += lfoRate / (float) sampleRate;
-    lfoPhase -= std::floor(lfoPhase);
-
-    const float lfo = std::sin(lfoPhase * juce::MathConstants<float>::twoPi);
-    const float delayMs = juce::jlimit(2.0f, 55.0f,
-        baseDelayMs + lfo * modulationDepthMs);
-    const float delaySamples = delayMs * (float) sampleRate / 1000.0f;
-
-    float readPosition = (float) writePos - delaySamples;
-    const float bufferSize = (float) delayBuffer.size();
-    while (readPosition < 0.0f)
-        readPosition += bufferSize;
-
-    const int index0 = juce::jlimit(0, (int) delayBuffer.size() - 1, (int) readPosition);
-    const int index1 = (index0 + 1) % (int) delayBuffer.size();
-    const float fraction = readPosition - (float) index0;
-    const float output = delayBuffer[(size_t) index0] * (1.0f - fraction)
-                       + delayBuffer[(size_t) index1] * fraction;
-
     delayBuffer[(size_t) writePos] = input;
+
+    lfoPhase += vibratoRate / (float) sampleRate;
+    lfoPhase -= std::floor(lfoPhase);
+    const float vibratoCents = std::sin(lfoPhase * juce::MathConstants<float>::twoPi)
+        * vibratoDepth * 18.0f;
+    const float ratio = std::pow(2.0f, (semitones + detuneCents + vibratoCents) / 1200.0f);
+
+    constexpr float minDelayMs = 8.0f;
+    constexpr float grainWindowMs = 40.0f;
+    const float windowSamples = (float) (sampleRate * grainWindowMs / 1000.0);
+    const float minDelaySamples = (float) (sampleRate * minDelayMs / 1000.0);
+    const float phaseAdvance = std::abs(1.0f - ratio) / juce::jmax(1.0f, windowSamples);
+
+    grainPhase += phaseAdvance;
+    grainPhase -= std::floor(grainPhase);
+
+    const auto readGrain = [&](float phase) {
+        const float sweep = ratio >= 1.0f ? (1.0f - phase) : phase;
+        return readInterpolated(minDelaySamples + sweep * windowSamples);
+    };
+
+    float phase2 = grainPhase + 0.5f;
+    if (phase2 >= 1.0f)
+        phase2 -= 1.0f;
+
+    const float weight1 = 0.5f - 0.5f * std::cos(
+        grainPhase * juce::MathConstants<float>::twoPi);
+    const float pitched = readGrain(grainPhase) * weight1
+                        + readGrain(phase2) * (1.0f - weight1);
+
     writePos = (writePos + 1) % (int) delayBuffer.size();
-    return output;
+    return pitched;
 }
 
 //==============================================================================

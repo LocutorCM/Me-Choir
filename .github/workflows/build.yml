@@ -1,26 +1,51 @@
 name: Build Me Choir - macOS 10.15 Intel
+
 on:
   push:
+    branches:
+      - main
+      - "fix/**"
+  pull_request:
     branches: [ main ]
   workflow_dispatch:
+
 jobs:
   build-mac-intel:
-    name: Build VST3 + AU - macOS 10.15 Intel
+    name: Build VST3 + AU + Standalone - Intel
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - run: git clone --depth 1 https://github.com/juce-framework/JUCE.git
-      - run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
-      - run: cmake --build build --config Release --parallel
-      - run: |
-          mkdir -p "Me-Choir-macOS-10.15-Intel"
-          cp -R "build/MeChoir_artefacts/Release/AU/Me Choir.component" "Me-Choir-macOS-10.15-Intel/"
-          cp -R "build/MeChoir_artefacts/Release/VST3/Me Choir.vst3" "Me-Choir-macOS-10.15-Intel/"
-          cp -R "build/MeChoir_artefacts/Release/Standalone/Me Choir.app" "Me-Choir-macOS-10.15-Intel/" || true
-          ditto -c -k --keepParent "Me-Choir-macOS-10.15-Intel" "Me-Choir-macOS-10.15-Intel-VST3-AU.zip"
+
+      - name: Install build tools
+        run: brew install cmake
+
+      - name: Get JUCE
+        run: git clone --depth 1 https://github.com/juce-framework/JUCE.git
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+          -DCMAKE_OSX_ARCHITECTURES=x86_64
+
+      - name: Compile plugin formats
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Package plugins
+        run: |
+          set -e
+          OUT="Me-Choir-macOS-10.15-Intel"
+          mkdir -p "$OUT"
+          cp -R "build/MeChoir_artefacts/Release/AU/Me Choir.component" "$OUT/"
+          cp -R "build/MeChoir_artefacts/Release/VST3/Me Choir.vst3" "$OUT/"
+          if [ -d "build/MeChoir_artefacts/Release/Standalone/Me Choir.app" ]; then
+            cp -R "build/MeChoir_artefacts/Release/Standalone/Me Choir.app" "$OUT/"
+          fi
+          ditto -c -k --keepParent "$OUT" "Me-Choir-macOS-10.15-Intel-VST3-AU.zip"
+
       - uses: actions/upload-artifact@v4
         with:
           name: Me-Choir-macOS-10.15-Intel-VST3-AU

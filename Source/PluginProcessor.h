@@ -51,6 +51,7 @@ private:
     juce::AudioBuffer<float> wetBuffer;
     juce::AudioBuffer<float> captureBuffer;
     juce::SpinLock captureLock;
+    std::unique_ptr<juce::FileChooser> exportChooser;
     std::atomic<int> captureWrite{0};
     std::atomic<int> captureCount{0};
     std::array<float, 6> formantPrevious{};

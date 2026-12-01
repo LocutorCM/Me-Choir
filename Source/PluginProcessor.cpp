@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
 #include <cmath>
 
 //==============================================================================
@@ -49,7 +48,7 @@ void MeChoirProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
     for (int v = 0; v < maxChoirVoices; ++v)
         for (int ch = 0; ch < 2; ++ch)
-            voices[(size_t) v][(size_t) ch].prepare(sampleRate, 60.0f,
+            voices[(size_t) v][(size_t) ch].prepare(sampleRate, 28.0f,
                 (float) v / (float) maxChoirVoices + (ch == 0 ? 0.0f : 0.13f));
 
     reverb.setSampleRate(sampleRate);
@@ -226,8 +225,10 @@ float MeChoirProcessor::Voice::process(float input, float semitones, float detun
         * vibratoDepth * 18.0f;
     const float ratio = std::pow(2.0f, (semitones + detuneCents + vibratoCents) / 1200.0f);
 
-    constexpr float minDelayMs = 8.0f;
-    constexpr float grainWindowMs = 40.0f;
+    // Short grain/delay windows reduce the effect's monitoring delay.
+    // The trade-off is slightly more audible pitch-shift texture on extreme intervals.
+    constexpr float minDelayMs = 3.0f;
+    constexpr float grainWindowMs = 18.0f;
     const float windowSamples = (float) (sampleRate * grainWindowMs / 1000.0);
     const float minDelaySamples = (float) (sampleRate * minDelayMs / 1000.0);
     const float phaseAdvance = std::abs(1.0f - ratio) / juce::jmax(1.0f, windowSamples);

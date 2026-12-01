@@ -44,6 +44,8 @@ void MeChoirProcessor::prepareToPlay(double sr,int block)
     wetBuffer.setSize(2,maxBlock * 4);
     captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
     captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
+    captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
+    captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
     juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
     reverb.setParameters(rp);
     juce::dsp::ProcessSpec spec{sr,(juce::uint32)maxBlock,2}; reverb.prepare(spec); reverb.reset();
@@ -100,8 +102,10 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
                 const float level=param(parameters,voiceId(v,"Vol").toRawUTF8())*0.01f*0.20f;
                 const float pan=clampPan(param(parameters,voiceId(v,"Pan").toRawUTF8())*0.01f*width);
                 const float angle=(pan+1.0f)*pi*0.25f;
-                const float extra=std::pow(10.0f,formantDb/20.0f);
-                const float voice=shifted*level*extra;
+                const float brightness=(formant-50.0f)/50.0f*0.45f;
+                const float shaped=shifted+(shifted-formantPrevious[(size_t)v])*brightness;
+                formantPrevious[(size_t)v]=shifted;
+                const float voice=shaped*level;
                 choirL+=voice*std::cos(angle); choirR+=voice*std::sin(angle);
             }
         }
@@ -119,6 +123,23 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer
     {
         reverb.processStereo(wetBuffer.getWritePointer(0),wetBuffer.getWritePointer(1),n);
         for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*wet);b.addSample(1,s,wetBuffer.getSample(1,s)*wet);}
+    }
+    // Non-blocking capture of the processed output for the Export action.
+    const juce::SpinLock::ScopedTryLockType captureTry(captureLock);
+    if(captureTry.isLocked() && captureBuffer.getNumSamples()>0)
+    {
+        const int capacity=captureBuffer.getNumSamples();
+        int write=captureWrite.load(std::memory_order_relaxed);
+        int count=captureCount.load(std::memory_order_relaxed);
+        for(int s=0;s<n;++s)
+        {
+            captureBuffer.setSample(0,write,b.getSample(0,s));
+            captureBuffer.setSample(1,write,b.getNumChannels()>1?b.getSample(1,s):b.getSample(0,s));
+            write=(write+1)%capacity;
+            count=juce::jmin(capacity,count+1);
+        }
+        captureWrite.store(write,std::memory_order_release);
+        captureCount.store(count,std::memory_order_release);
     }
 }
 
@@ -140,8 +161,43 @@ void MeChoirProcessor::setVoiceGroup(const juce::String& cmd)
 }
 void MeChoirProcessor::exportLastCapture()
 {
-    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Exportar pista con coro",
-        "Para exportar el audio procesado completo, usa el bounce/export de tu DAW con EC Gospel Choir insertado en la pista. El plugin procesa en tiempo real la señal entrante.");
+    juce::AudioBuffer<float> snapshot;
+    int count=0;
+    {
+        const juce::SpinLock::ScopedLockType lock(captureLock);
+        count=captureCount.load(std::memory_order_acquire);
+        if(count<=0)
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Exportar pista con coro","Todavía no hay audio procesado. Reproduce o graba la voz y vuelve a pulsar Exportar.");
+            return;
+        }
+        snapshot.setSize(2,count,false,false,true);
+        const int capacity=captureBuffer.getNumSamples();
+        const int start=(captureWrite.load(std::memory_order_acquire)-count+capacity)%capacity;
+        const int first=juce::jmin(count,capacity-start);
+        for(int ch=0;ch<2;++ch)
+        {
+            snapshot.copyFrom(ch,0,captureBuffer,ch,start,first);
+            if(first<count) snapshot.copyFrom(ch,first,captureBuffer,ch,0,count-first);
+        }
+    }
+    juce::FileChooser chooser("Guardar los últimos 30 segundos procesados",
+        juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("EC Gospel Choir.wav"),"*.wav");
+    if(!chooser.browseForFileToSave(true)) return;
+    auto file=chooser.getResult().withFileExtension(".wav");
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::FileOutputStream> stream(file.createOutputStream());
+    if(!stream)
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo crear el archivo de destino.");
+        return;
+    }
+    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),sampleRateHz,2,24,{},0));
+    if(!writer || !writer->writeFromAudioSampleBuffer(snapshot,0,count))
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Exportar","No se pudo escribir el WAV.");
+    else
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,"Exportación completada",
+            "Se guardaron "+juce::String(count)+" muestras procesadas en:\n"+file.getFullPathName());
 }
 
 juce::AudioProcessorEditor* MeChoirProcessor::createEditor(){return new MeChoirEditor(*this);}

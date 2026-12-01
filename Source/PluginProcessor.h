@@ -1,65 +1,54 @@
 #pragma once
-
 #include <JuceHeader.h>
+#include <array>
+#include <vector>
 
-//==============================================================================
 class MeChoirProcessor : public juce::AudioProcessor
 {
 public:
-    //==============================================================================
     MeChoirProcessor();
-    ~MeChoirProcessor() override;
-
-    //==============================================================================
+    ~MeChoirProcessor() override = default;
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override;
+    void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
-
-    //==============================================================================
     juce::AudioProcessorEditor* createEditor() override;
-    bool hasEditor() const override;
-
-    //==============================================================================
-    const juce::String getName() const override;
-    bool acceptsMidi() const override;
-    bool producesMidi() const override;
-    bool isMidiEffect() const override;
-    double getTailLengthSeconds() const override;
-
-    //==============================================================================
-    // Programs - CORREGIDO: estos eran los que faltaban
-    int getNumPrograms() override;
-    int getCurrentProgram() override;
-    void setCurrentProgram(int index) override;
-    const juce::String getProgramName(int index) override;
-    void changeProgramName(int index, const juce::String& newName) override;
-
-    //==============================================================================
-    // State - CORREGIDO
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 3.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return "Default"; }
+    void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    //==============================================================================
-    // Parameters - EC Audio Me Choir
     juce::AudioProcessorValueTreeState parameters;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void setUiParameter(const juce::String& id, float value);
+    void applyPreset(const juce::String& preset);
+    void setVoiceGroup(const juce::String& command);
+    void exportLastCapture();
 
 private:
-    //==============================================================================
-    // Choir DSP - 3 voces detune + delay
-    struct Voice
+    struct PitchVoice
     {
-        std::vector<float> delayBuffer;
-        int writePos = 0;
-        float lfoPhase = 0.0f;
-        void prepare(double sr, float maxDelayMs);
-        float process(float input, float delayMs, float lfoRate, float lfoDepth, double sr);
+        std::vector<float> ring;
+        int write = 0;
+        double phase = 0.0;
+        void prepare(int size);
+        float process(float input, float ratio, double sr);
+        float read(float delay) const;
     };
-
-    Voice voices[3];
-    float smoothMix = 0.8f;
-    double currentSampleRate = 44100.0;
-
+    std::array<PitchVoice, 6> pitchVoices;
+    juce::dsp::Reverb reverb;
+    juce::AudioBuffer<float> wetBuffer;
+    double sampleRateHz = 44100.0;
+    int maxBlock = 512;
+    juce::File lastExportFolder;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MeChoirProcessor)
 };

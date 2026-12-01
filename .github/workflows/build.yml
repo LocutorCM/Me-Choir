@@ -1,12 +1,12 @@
-name: Build EC Gospel Choir - macOS Intel
+name: Build EC Gospel Choir - macOS 26 Intel
 on:
   push:
     branches: [ main, integrate-original-ec-gospel-choir-ui ]
   workflow_dispatch:
 jobs:
   build-mac-intel:
-    name: Build VST3 + AU - macOS 10.15 Intel
-    runs-on: macos-15-intel
+    name: Build VST3 + AU - macOS 26 Intel
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install JUCE

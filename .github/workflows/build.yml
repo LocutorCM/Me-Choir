@@ -8,7 +8,7 @@ on:
 jobs:
   build-mac-intel:
     name: Build VST3 + AU - macOS 10.15 Intel
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install JUCE

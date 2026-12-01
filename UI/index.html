@@ -1,1 +1,113 @@
-<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Me Choir</title><style>body{background:#151525;color:#fff;font-family:Arial;text-align:center;padding:40px}h1{font-size:38px}</style></head><body><h1>🎤 ME CHOIR</h1><p>macOS 10.15+ • Intel • VST3 / AU</p><p>Pega aqui tu UI V3 completa. Este archivo es el que carga el plugin.</p></body></html>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EC GOSPEL CHOIR - Knobs</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,Arial,sans-serif}
+body{background:#0b0b14;color:#fff;padding:14px}
+.header-img{width:100%;max-height:320px;object-fit:cover;border-radius:18px;border:2px solid #ffe600;display:block}
+.top{background:linear-gradient(90deg,#ffe600,#ff7a00,#ff2d95,#8a00ff);padding:12px 16px;border-radius:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px}
+.logo{font-weight:900;color:#000;font-size:18px}
+button{cursor:pointer;border:0}
+.pbtn{background:#222;color:#fff;padding:9px 13px;border-radius:999px;font-weight:700}
+.pbtn.white{background:#fff;color:#000} .pbtn.yellow{background:#ffe600;color:#000} .pbtn.pink{background:#ff2d95} .pbtn.green{background:#39ff88;color:#000}
+.pbtn.on{box-shadow:0 0 0 3px #fff}
+.card{background:#151528;border:1px solid #333;border-radius:18px;padding:16px;margin-top:12px}
+.row{display:flex;gap:12px;flex-wrap:wrap} .col{flex:1;min-width:260px}
+select{background:#000;color:#fff;border:1px solid #555;padding:9px;border-radius:10px;width:100%}
+.knob-wrap{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+.knob-card{width:118px;background:rgba(0,0,0,.45);border:1px solid #333;border-radius:16px;padding:12px;text-align:center}
+.knob{width:62px;height:62px;border-radius:50%;margin:10px auto;background:#111;border:3px solid #000;position:relative;cursor:ns-resize;box-shadow:0 0 15px rgba(255,230,0,.35);touch-action:none}
+.knob::after{content:'';position:absolute;left:50%;top:5px;width:4px;height:22px;background:#fff;border-radius:99px;transform-origin:50% 26px;transform:translateX(-50%) rotate(var(--rot,-135deg))}
+.knob.cyan{box-shadow:0 0 15px rgba(0,229,255,.5)} .knob.pink{box-shadow:0 0 15px rgba(255,45,149,.5)} .knob.purple{box-shadow:0 0 15px rgba(138,0,255,.5)} .knob.green{box-shadow:0 0 15px rgba(57,255,136,.5)}
+.knob-val{font-weight:900;color:#ffe600}
+.knob-label{font-size:12px;color:#aaa}
+.voice{flex:1;min-width:165px;background:#111;border:2px solid #333;border-radius:18px;padding:12px;text-align:center}
+.voice.on{border-color:#00e5ff;box-shadow:0 0 18px rgba(0,229,255,.4)}
+.voice.off{opacity:.5}
+.voice .knob{width:52px;height:52px}
+.voice .knob::after{height:18px;transform-origin:50% 21px}
+.main-voice{background:linear-gradient(180deg,#ffe60022,#000);border:2px solid #ffe600;border-radius:18px;padding:14px;text-align:center}
+.note-btn{padding:10px 12px;background:#222;color:#fff;border-radius:10px;font-weight:800;border:2px solid #444} .note-btn.on{background:#ffe600;color:#000;border-color:#fff;box-shadow:0 0 15px #ffe600}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#fff;color:#000;padding:10px 16px;border-radius:999px;font-weight:800;display:none;z-index:999}
+@media(max-width:600px){body{padding:8px}.top{padding:12px}.logo{font-size:15px}.knob-card{width:108px}.col{min-width:100%}}
+</style>
+</head>
+<body>
+<img class="header-img" src="choir-plugin.jpg" alt="EC Gospel Choir - 6 Voces" onerror="this.style.display='none'">
+<div class="top">
+<div class="logo">⛪ EC GOSPEL CHOIR • 6 VOCES + PRINCIPAL • TODO CON KNOBS</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap">
+<button class="pbtn yellow" id="btnBypass" onclick="toggleBypass()">⏸ Bypass: OFF</button>
+<button class="pbtn green" onclick="testChoir()">▶ Probar Coro</button>
+<button class="pbtn white" onclick="allVoicesOn()">✅ Todas ON</button>
+</div></div>
+<div class="row">
+<div class="col"><div class="main-voice"><h3>🎤 VOZ PRINCIPAL - Aparte de las 6</h3><p style="font-size:12px;color:#aaa">Tu voz real. Las 6 del coro se generan a partir de esta.</p>
+<div class="knob-wrap" style="margin-top:12px">
+<div class="knob-card"><b>Mix Principal</b><div class="knob" id="knob-mainMix" data-val="80" data-min="0" data-max="100" data-param="mainMix"></div><div class="knob-val" id="val-mainMix">80%</div><div class="knob-label">Arrastra ↑ ↓</div></div>
+<div class="knob-card"><b>Vol Principal</b><div class="knob cyan" data-val="85" data-min="0" data-max="100" data-param="mainVol"></div><div class="knob-val" id="val-mainVol">85%</div><div class="knob-label">Arrastra ↑ ↓</div></div>
+<div class="knob-card"><b>Pan Principal</b><div class="knob pink" data-val="0" data-min="-100" data-max="100" data-param="mainPan"></div><div class="knob-val" id="val-mainPan">Centro</div><div class="knob-label">Izq ↔ Der</div></div></div>
+<button class="pbtn yellow" id="btnMuteMain" onclick="toggleMuteMain()" style="margin-top:10px">🔊 Principal ON</button>
+</div></div>
+<div class="col"><div class="card"><h3>🎹 NOTA DEL CORO - Manual</h3><p style="color:#aaa;font-size:12px">Selecciona la tonalidad de referencia de la armonía.</p>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+<button class="note-btn on" data-note="0" onclick="setNote(0,this)">Do - C</button><button class="note-btn" data-note="1" onclick="setNote(1,this)">Re - D</button><button class="note-btn" data-note="2" onclick="setNote(2,this)">Mi - E</button><button class="note-btn" data-note="3" onclick="setNote(3,this)">Fa - F</button><button class="note-btn" data-note="4" onclick="setNote(4,this)">Sol - G</button><button class="note-btn" data-note="5" onclick="setNote(5,this)">La - A</button><button class="note-btn" data-note="6" onclick="setNote(6,this)">Si - B</button>
+</div>
+<div style="margin-top:10px">Octava: <b id="octVal">4</b> <button class="pbtn" onclick="setOctave(-1)">-</button> <button class="pbtn" onclick="setOctave(1)">+</button> • Nota: <b id="noteVal" style="color:#ffe600">Do 4</b></div>
+<div style="margin-top:10px"><b>Armonía Gospel</b><select id="harmonySel" onchange="setHarmony(this.value)"><option value="0">Gospel - 1ra, 3ra, 5ta, Octava</option><option value="1">Unísono</option><option value="2">Terceras</option><option value="3">Abierto</option><option value="4">Grave</option></select></div>
+</div></div></div>
+<div class="card"><h3>🎚 Controles Generales - Todo con Knobs</h3><p style="color:#aaa;font-size:12px">Sube y baja arrastrando el knob hacia arriba o abajo. Igual que en un plugin real.</p>
+<div class="knob-wrap" style="margin-top:12px">
+<div class="knob-card"><b>Mix Coro</b><div class="knob" data-val="65" data-min="0" data-max="100" data-param="choirMix"></div><div class="knob-val" id="val-choirMix">65%</div><div class="knob-label">Las 6 juntas</div></div>
+<div class="knob-card"><b>Reverb</b><div class="knob purple" data-val="45" data-min="0" data-max="100" data-param="reverb"></div><div class="knob-val" id="val-reverb">45%</div><div class="knob-label">Coro + Reverb</div></div>
+<div class="knob-card"><b>Tiempo Reverb</b><div class="knob purple" data-val="33" data-min="0" data-max="100" data-param="reverbTime"></div><div class="knob-val" id="val-reverbTime">1.2s</div><div class="knob-label">0.3s - 2.8s</div></div>
+<div class="knob-card"><b>Delay Coro</b><div class="knob green" data-val="20" data-min="0" data-max="100" data-param="choirDelay"></div><div class="knob-val" id="val-choirDelay">20 ms</div><div class="knob-label">Separación</div></div>
+<div class="knob-card"><b>Ancho Stereo</b><div class="knob cyan" data-val="80" data-min="0" data-max="100" data-param="width"></div><div class="knob-val" id="val-width">80%</div><div class="knob-label">Estéreo</div></div>
+<div class="knob-card"><b>Brillo / Formante</b><div class="knob pink" data-val="50" data-min="0" data-max="100" data-param="formant"></div><div class="knob-val" id="val-formant">0</div><div class="knob-label">Brillo voz</div></div></div>
+<div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap"><button class="pbtn" onclick="presetChoir('gospel')">⛪ Gospel Fuerte</button><button class="pbtn" onclick="presetChoir('suave')">🎤 Suave</button><button class="pbtn" onclick="presetChoir('angel')">👼 Angel</button><button class="pbtn yellow" onclick="toggleBypass()">⏸ Bypass</button></div>
+<p style="font-size:12px;color:#aaa;margin-top:8px"><b>Bypass:</b> ON = solo tu voz principal seca, sin coro ni reverb. OFF = suena todo.</p></div>
+<div class="card"><h3>⛪ 6 VOCES DEL CORO - Volumen y Paneo individual con Knobs + Activar / Desactivar</h3><p style="color:#aaa;font-size:12px">Arrastra el knob para subir/bajar. Cada voz tiene su propio volumen y paneo.</p><p style="margin-top:6px"><b id="voicesActiveLabel">Voces activas: 6 / 6</b></p>
+<div class="row" id="voicesGrid" style="margin-top:12px"></div>
+<div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap"><button class="pbtn green" onclick="allVoicesOn()">✅ Activar las 6</button><button class="pbtn" onclick="allVoicesOff()">❌ Desactivar todas</button><button class="pbtn" onclick="only3()">Solo 3</button><button class="pbtn" onclick="onlySoprano()">Solo Sopranos</button><button class="pbtn" onclick="onlyBajo()">Solo Bajos</button></div></div>
+<div class="card"><h3>⬇ Exportar</h3><button class="pbtn green" style="width:100%;padding:12px" onclick="exportChoir()">⬇ Exportar Pista con Coro</button><p style="font-size:12px;color:#aaa;margin-top:8px">El plugin entrega el audio procesado a tu DAW para grabarlo o exportarlo mediante Bounce.</p></div>
+<div id="toast"></div>
+<script>
+const native=(name,args)=>{try{const b=window.__JUCE__&&window.__JUCE__.backend;if(b&&b.invoke)return b.invoke(name,args||[]);}catch(e){}return null;};
+const setP=(id,v)=>native('setParameter',[id,Number(v)]);
+const cmd=(...a)=>native('command',a);
+let bypassOn=false,mainMuted=false,octave=4,note=0,harmony=0;
+const noteNames=['Do','Re','Mi','Fa','Sol','La','Si'];
+let voices=[
+{id:1,name:'Soprano 1',role:'Aguda',detune:'+6',pan:-30,vol:80,on:true},
+{id:2,name:'Soprano 2',role:'Aguda 2',detune:'-5',pan:30,vol:80,on:true},
+{id:3,name:'Alto 1',role:'Media',detune:'+8',pan:-45,vol:85,on:true},
+{id:4,name:'Alto 2',role:'Media 2',detune:'-8',pan:45,vol:85,on:true},
+{id:5,name:'Tenor',role:'Grave',detune:'+10',pan:-15,vol:90,on:true},
+{id:6,name:'Bajo',role:'Muy grave',detune:'-10',pan:15,vol:90,on:true}
+];
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2600);}
+function updateKnobVisual(k,val,min,max){const pct=(val-min)/(max-min);k.style.setProperty('--rot',(-135+pct*270)+'deg');}
+function displayValue(id,v){const el=document.getElementById('val-'+id);if(!el)return;let s=Math.round(v);if(id==='mainPan')s=v===0?'Centro':v>0?'Der '+Math.round(v):'Izq '+Math.abs(Math.round(v));else if(id==='reverbTime')s=Number(v).toFixed(1)+'s';else if(id==='choirDelay')s=Math.round(v)+' ms';else if(id==='formant')s=(v>50?'+':'')+Math.round((v-50)/10);else s=Math.round(v)+'%';el.textContent=s;}
+function setupKnobs(root=document){root.querySelectorAll('.knob[data-param],.knob[data-voice-param]').forEach(k=>{if(k.dataset.ready)return;k.dataset.ready='1';let val=Number(k.dataset.val),min=Number(k.dataset.min),max=Number(k.dataset.max),startY=0,startVal=val,drag=false;updateKnobVisual(k,val,min,max);k.addEventListener('pointerdown',e=>{drag=true;startY=e.clientY;startVal=val;k.setPointerCapture(e.pointerId);e.preventDefault();});k.addEventListener('pointermove',e=>{if(!drag)return;val=Math.max(min,Math.min(max,startVal+(startY-e.clientY)*0.5));k.dataset.val=val;updateKnobVisual(k,val,min,max);if(k.dataset.param){setP(k.dataset.param,val);displayValue(k.dataset.param,val);}else{const [idx,type]=k.dataset.voiceParam.split(':');const v=voices[Number(idx)];v[type]=Math.round(val);setP('v'+v.id+(type==='vol'?'Vol':'Pan'),v[type]);const label=k.parentElement.querySelector('.knob-val');if(label)label.textContent=type==='vol'?v.vol+'%':(v.pan===0?'Centro':v.pan>0?'Der '+v.pan:'Izq '+Math.abs(v.pan));}});const end=()=>{drag=false;};k.addEventListener('pointerup',end);k.addEventListener('pointercancel',end);});}
+function renderVoices(){const grid=document.getElementById('voicesGrid');grid.innerHTML='';voices.forEach((v,i)=>{const d=document.createElement('div');d.className='voice '+(v.on?'on':'off');d.innerHTML='<b style="color:#ffe600">Voz '+v.id+'</b><br><b>'+v.name+'</b><br><span style="font-size:11px;color:#aaa">'+v.role+' • Detune '+v.detune+'</span><br><button class="pbtn '+(v.on?'green':'')+'" style="width:100%;margin:10px 0" data-toggle="'+i+'">'+(v.on?'✅ ACTIVA':'❌ APAGADA')+'</button><div style="display:flex;gap:8px;justify-content:center"><div><b style="font-size:11px">VOLUMEN</b><div class="knob" data-val="'+v.vol+'" data-min="0" data-max="100" data-voice-param="'+i+':vol"></div><div class="knob-val">'+v.vol+'%</div></div><div><b style="font-size:11px">PANEO</b><div class="knob pink" data-val="'+v.pan+'" data-min="-100" data-max="100" data-voice-param="'+i+':pan"></div><div class="knob-val">'+(v.pan===0?'Centro':v.pan>0?'Der '+v.pan:'Izq '+Math.abs(v.pan))+'</div></div></div><button class="pbtn" style="width:100%;margin-top:8px" data-solo="'+i+'">Solo esta voz</button>';grid.appendChild(d);});grid.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>toggleVoice(Number(b.dataset.toggle)));grid.querySelectorAll('[data-solo]').forEach(b=>b.onclick=()=>soloVoice(Number(b.dataset.solo)));setupKnobs(grid);document.getElementById('voicesActiveLabel').textContent='Voces activas: '+voices.filter(v=>v.on).length+' / 6';}
+function toggleVoice(i){voices[i].on=!voices[i].on;setP('v'+voices[i].id+'On',voices[i].on?1:0);renderVoices();}
+function soloVoice(i){voices.forEach((v,j)=>{v.on=j===i;setP('v'+v.id+'On',v.on?1:0);});renderVoices();toast('Solo '+voices[i].name);}
+function allVoicesOn(){voices.forEach(v=>v.on=true);cmd('allOn');renderVoices();toast('Las 6 voces activadas');}
+function allVoicesOff(){voices.forEach(v=>v.on=false);cmd('allOff');renderVoices();toast('Todas las voces apagadas');}
+function only3(){voices.forEach((v,i)=>v.on=i<3);cmd('only3');renderVoices();toast('Solo 3 voces');}
+function onlySoprano(){voices.forEach((v,i)=>v.on=i<2);cmd('sopranos');renderVoices();toast('Solo Sopranos');}
+function onlyBajo(){voices.forEach((v,i)=>v.on=i>=4);cmd('bajos');renderVoices();toast('Solo Tenor + Bajo');}
+function toggleBypass(){bypassOn=!bypassOn;setP('bypass',bypassOn?1:0);const b=document.getElementById('btnBypass');b.textContent=bypassOn?'⏸ Bypass: ON':'⏸ Bypass: OFF';b.classList.toggle('on',bypassOn);toast(bypassOn?'BYPASS ON - Voz principal seca':'BYPASS OFF - Coro activo');}
+function toggleMuteMain(){mainMuted=!mainMuted;setP('mainMute',mainMuted?1:0);document.getElementById('btnMuteMain').textContent=mainMuted?'🔇 Principal OFF':'🔊 Principal ON';}
+function setNote(n,btn){note=n;setP('note',n);document.querySelectorAll('.note-btn').forEach(b=>b.classList.remove('on'));btn.classList.add('on');updateNoteLabel();toast('Tonalidad: '+noteNames[n]);}
+function setOctave(d){octave=Math.max(2,Math.min(6,octave+d));setP('octave',octave);document.getElementById('octVal').textContent=octave;updateNoteLabel();}
+function updateNoteLabel(){document.getElementById('noteVal').textContent=noteNames[note]+' '+octave;}
+function setHarmony(v){harmony=Number(v);setP('harmony',harmony);toast('Armonía: '+document.getElementById('harmonySel').selectedOptions[0].text);}
+function presetChoir(t){cmd('preset',t);if(t==='gospel'){document.querySelector('[data-param="choirMix"]').dataset.val=75;setP('choirMix',75);displayValue('choirMix',75);document.querySelector('[data-param="reverb"]').dataset.val=55;setP('reverb',55);displayValue('reverb',55);allVoicesOn();toast('Gospel Fuerte');}if(t==='suave'){setP('choirMix',40);setP('reverb',30);toast('Preset Suave');}if(t==='angel'){setP('choirMix',85);setP('reverb',80);setP('width',95);toast('Preset Angel');}}
+function testChoir(){toast('Canta o reproduce audio en la pista: el coro procesa la señal entrante en tiempo real.');}
+function exportChoir(){cmd('export');}
+setupKnobs();renderVoices();
+</script></body></html>

@@ -43,8 +43,8 @@ void MeChoirProcessor::prepareToPlay(double sr, int block)
     maxBlock = juce::jmax(64, block);
 
     monoScratch.assign((size_t)maxBlock, 0.0f);
-    for (auto& voice : pitchVoices)
-        voice.prepare(maxBlock, sr);
+    for (int voiceIndex = 0; voiceIndex < (int)pitchVoices.size(); ++voiceIndex)
+        pitchVoices[(size_t)voiceIndex].prepare(maxBlock, sr, voiceIndex);
 
     dryDelaySamples = pitchVoices[0].latencySamples();
     dryDelayBuffer.setSize(2, juce::jmax(1, dryDelaySamples + 1));
@@ -167,8 +167,13 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffe
                 const float globalFormant = 1.0f + formantControl * 0.045f;
                 const float individualFormant = juce::jlimit(0.88f, 1.12f,
                     globalFormant * formantProfiles[v]);
+                // Each singer receives a distinct timing offset and a subtle,
+                // independent pitch contour instead of a perfectly static copy.
+                const float baseDelayMs[6] = { 0.0f, 8.0f, 14.0f, 21.0f, 29.0f, 36.0f };
+                const float userDelayMs = param(parameters, "choirDelay") * 0.20f;
                 pitchVoices[(size_t)v].processBlock(
-                    monoScratch.data(), count, semitones, individualFormant);
+                    monoScratch.data(), count, semitones, individualFormant,
+                    baseDelayMs[v] + userDelayMs);
             }
         }
 
@@ -355,26 +360,83 @@ juce::AudioProcessorEditor* MeChoirProcessor::createEditor(){return new MeChoirE
 void MeChoirProcessor::getStateInformation(juce::MemoryBlock& dest){auto state=parameters.copyState();std::unique_ptr<juce::XmlElement> xml(state.createXml());copyXmlToBinary(*xml,dest);}
 void MeChoirProcessor::setStateInformation(const void* data,int size){std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data,size));if(xml&&xml->hasTagName(parameters.state.getType()))parameters.replaceState(juce::ValueTree::fromXml(*xml));}
 
-void MeChoirProcessor::PitchVoice::prepare(int blockSize, double sampleRate)
+void MeChoirProcessor::PitchVoice::prepare(int blockSize, double sampleRate, int voiceIndex)
 {
+    // A slightly longer analysis window preserves vocal harmonics on modest shifts.
     const int analysisWindow = juce::jmax(1024, (int)(sampleRate * 0.060));
     const int interval = juce::jmax(128, (int)(sampleRate * 0.015));
     stretcher.configure(1, analysisWindow, interval, true);
     stretcher.setFormantBase((float)(180.0 / sampleRate));
     stretcher.reset();
+
     inputScratch.assign((size_t)blockSize, 0.0f);
     output.assign((size_t)blockSize, 0.0f);
+    delayLine.assign((size_t)juce::jmax(1, (int)(sampleRate * 0.080)), 0.0f);
+    delayWrite = 0;
+    delaySamples = 0;
+
+    // Deliberately restrained differences: avoid cartoon-like chorus detuning.
+    constexpr float rates[6]  = { 4.65f, 5.10f, 4.82f, 5.28f, 4.48f, 5.02f };
+    constexpr float depths[6] = { 1.4f, 2.4f, 1.8f, 2.8f, 2.0f, 3.0f };
+    constexpr float drift[6]  = { 0.13f, 0.17f, 0.11f, 0.19f, 0.15f, 0.21f };
+    const auto index = (size_t)juce::jlimit(0, 5, voiceIndex);
+    vibratoRate = rates[index];
+    vibratoDepthCents = depths[index];
+    driftRate = drift[index];
+    vibratoPhase = index * 1.0471975512;
+    driftPhase = index * 2.3999632297;
 }
 
 void MeChoirProcessor::PitchVoice::processBlock(const float* input, int samples,
-                                                 float semitones, float formantFactor)
+                                                 float semitones, float formantFactor,
+                                                 float delayMs)
 {
     if (samples <= 0 || inputScratch.size() < (size_t)samples
-        || output.size() < (size_t)samples)
+        || output.size() < (size_t)samples || delayLine.empty())
         return;
 
-    std::copy(input, input + samples, inputScratch.begin());
-    stretcher.setTransposeSemitones(semitones, 0.18f);
+    const int capacity = (int)delayLine.size();
+    const int requestedDelay = juce::jlimit(0, capacity - 1,
+        (int)std::round((double)delayMs * 0.001 * sampleRateHz));
+    delaySamples = requestedDelay;
+
+    for (int i = 0; i < samples; ++i)
+    {
+        const float x = input[i];
+        if (delaySamples == 0)
+        {
+            inputScratch[(size_t)i] = x;
+        }
+        else
+        {
+            const int read = (delayWrite - delaySamples + capacity) % capacity;
+            inputScratch[(size_t)i] = delayLine[(size_t)read];
+        }
+
+        delayLine[(size_t)delayWrite] = x;
+        delayWrite = (delayWrite + 1) % capacity;
+    }
+
+    // Slowly-moving independent pitch contours imitate small singer-to-singer
+    // intonation differences without introducing audible random modulation.
+    const double midPhase = vibratoPhase
+        + juce::MathConstants<double>::twoPi * vibratoRate
+          * ((double)samples / sampleRateHz) * 0.5;
+    const double midDrift = driftPhase
+        + juce::MathConstants<double>::twoPi * driftRate
+          * ((double)samples / sampleRateHz) * 0.5;
+    const float humanCents = (float)(std::sin(midPhase) * vibratoDepthCents
+                                  + std::sin(midDrift) * 1.15);
+    vibratoPhase = std::fmod(vibratoPhase
+        + juce::MathConstants<double>::twoPi * vibratoRate
+          * ((double)samples / sampleRateHz),
+        juce::MathConstants<double>::twoPi);
+    driftPhase = std::fmod(driftPhase
+        + juce::MathConstants<double>::twoPi * driftRate
+          * ((double)samples / sampleRateHz),
+        juce::MathConstants<double>::twoPi);
+
+    stretcher.setTransposeSemitones(semitones + humanCents * 0.01f, 0.18f);
     stretcher.setFormantFactor(formantFactor, true);
 
     float* inputChannels[1] = { inputScratch.data() };

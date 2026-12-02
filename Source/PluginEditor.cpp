@@ -1,6 +1,5 @@
 #include "PluginEditor.h"
 #include <BinaryData.h>
-#include <cstring>
 
 MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
@@ -14,36 +13,6 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
 
     juce::WebBrowserComponent::Options options;
     options = options.withNativeIntegrationEnabled();
-
-    // Be tolerant of WebKit URL normalisation ("/", "/index.html", or
-    // a path with a query string). The editor only embeds one HTML document,
-    // so serve that document for the main page request instead of silently
-    // returning an empty response when WebKit formats the path differently.
-    options = options.withResourceProvider(
-        [html](const juce::String& requestedPath)
-            -> std::optional<juce::WebBrowserComponent::Resource>
-        {
-            auto path = requestedPath.upToFirstOccurrenceOf("?", false, false);
-            if (path.isEmpty())
-                path = "/";
-
-            if (path == "/" || path.endsWith("/index.html"))
-            {
-                juce::WebBrowserComponent::Resource resource;
-                resource.mimeType = "text/html; charset=utf-8";
-
-                const auto* bytes = html.toRawUTF8();
-                const auto size = static_cast<size_t>(html.getNumBytesAsUTF8());
-                resource.data.resize(size);
-                if (size != 0)
-                    std::memcpy(resource.data.data(), bytes, size);
-                return resource;
-            }
-
-            // The optional decorative image is not embedded in this build.
-            // Returning no resource lets the HTML onerror handler hide it.
-            return std::nullopt;
-        });
 
     options = options.withNativeFunction(
         "setParameter",
@@ -81,7 +50,15 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
 
     webView = std::make_unique<juce::WebBrowserComponent>(options);
     addAndMakeVisible(*webView);
-    webView->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+
+    // Load the embedded document as a self-contained data URL. This bypasses
+    // WebKit custom-scheme/resource-provider routing, which was leaving the
+    // editor background visible on affected macOS hosts.
+    const juce::MemoryBlock htmlBytes(html.toRawUTF8(),
+                                      (size_t) html.getNumBytesAsUTF8());
+    const auto dataUrl = "data:text/html;charset=utf-8;base64,"
+                       + htmlBytes.toBase64Encoding();
+    webView->goToURL(dataUrl);
 }
 
 void MeChoirEditor::resized()

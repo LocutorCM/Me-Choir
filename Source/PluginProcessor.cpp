@@ -365,6 +365,7 @@ void MeChoirProcessor::PitchVoice::prepare(int blockSize, double sampleRate, int
     // A slightly longer analysis window preserves vocal harmonics on modest shifts.
     const int analysisWindow = juce::jmax(1024, (int)(sampleRate * 0.060));
     const int interval = juce::jmax(128, (int)(sampleRate * 0.015));
+    sampleRateHz = sampleRate;
     stretcher.configure(1, analysisWindow, interval, true);
     stretcher.setFormantBase((float)(180.0 / sampleRate));
     stretcher.reset();

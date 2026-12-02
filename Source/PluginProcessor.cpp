@@ -170,7 +170,7 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffe
                 // Each singer receives a distinct timing offset and a subtle,
                 // independent pitch contour instead of a perfectly static copy.
                 const float baseDelayMs[6] = { 0.0f, 8.0f, 14.0f, 21.0f, 29.0f, 36.0f };
-                const float userDelayMs = param(parameters, "choirDelay") * 0.20f;
+                const float userDelayMs = param(parameters, "choirDelay");
                 pitchVoices[(size_t)v].processBlock(
                     monoScratch.data(), count, semitones, individualFormant,
                     baseDelayMs[v] + userDelayMs);
@@ -372,7 +372,7 @@ void MeChoirProcessor::PitchVoice::prepare(int blockSize, double sampleRate, int
 
     inputScratch.assign((size_t)blockSize, 0.0f);
     output.assign((size_t)blockSize, 0.0f);
-    delayLine.assign((size_t)juce::jmax(1, (int)(sampleRate * 0.080)), 0.0f);
+    delayLine.assign((size_t)juce::jmax(1, (int)(sampleRate * 0.160)), 0.0f);
     delayWrite = 0;
     delaySamples = 0;
 

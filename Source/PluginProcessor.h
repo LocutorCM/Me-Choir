@@ -40,10 +40,17 @@ private:
     struct PitchVoice
     {
         signalsmith::stretch::SignalsmithStretch<float> stretcher;
-        std::vector<float> inputScratch, output;
-        void prepare(int maxBlock, double sampleRate);
+        std::vector<float> inputScratch, output, delayLine;
+        int delayWrite = 0;
+        int delaySamples = 0;
+        double vibratoPhase = 0.0;
+        double driftPhase = 0.0;
+        float vibratoRate = 5.0f;
+        float vibratoDepthCents = 2.0f;
+        float driftRate = 0.2f;
+        void prepare(int maxBlock, double sampleRate, int voiceIndex);
         void processBlock(const float* input, int samples, float semitones,
-                          float formantFactor);
+                          float formantFactor, float delayMs);
         int latencySamples() const;
     };
 

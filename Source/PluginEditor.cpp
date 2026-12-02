@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include <BinaryData.h>
 #include <cstddef>
+#include <cmath>
 
 namespace
 {

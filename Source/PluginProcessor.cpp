@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr float pi = 3.14159265358979323846f;
+    constexpr float kPi = 3.14159265358979323846f;
     float param(juce::AudioProcessorValueTreeState& s, const char* id) { return s.getRawParameterValue(id)->load(); }
     juce::String voiceId(int i, const char* suffix) { return "v" + juce::String(i + 1) + suffix; }
     float clampPan(float p) { return juce::jlimit(-1.0f, 1.0f, p); }
@@ -108,7 +108,7 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffe
     const float root = noteSemitones[juce::jlimit(0, 6, note)]
                      + (octave - 4.0f) * 12.0f;
 
-    const float mainAngle = (mainPan + 1.0f) * pi * 0.25f;
+    const float mainAngle = (mainPan + 1.0f) * kPi * 0.25f;
     const float dryPanL = std::cos(mainAngle) * 1.41421356f;
     const float dryPanR = std::sin(mainAngle) * 1.41421356f;
     const float dryGain = param(parameters, "mainMute") > 0.5f
@@ -130,7 +130,7 @@ void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffe
         voiceLevels[(size_t)v] = param(parameters, voiceId(v, "Vol").toRawUTF8()) * 0.002f;
         const float pan = juce::jlimit(-1.0f, 1.0f,
             param(parameters, voiceId(v, "Pan").toRawUTF8()) * 0.01f * width);
-        const float angle = (pan + 1.0f) * pi * 0.25f;
+        const float angle = (pan + 1.0f) * kPi * 0.25f;
         voiceLeft[(size_t)v] = std::cos(angle);
         voiceRight[(size_t)v] = std::sin(angle);
     }

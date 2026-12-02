@@ -43,6 +43,7 @@ private:
         std::vector<float> inputScratch, output, delayLine;
         int delayWrite = 0;
         int delaySamples = 0;
+        double sampleRateHz = 44100.0;
         double vibratoPhase = 0.0;
         double driftPhase = 0.0;
         float vibratoRate = 5.0f;

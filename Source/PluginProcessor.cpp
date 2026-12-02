@@ -37,16 +37,37 @@ juce::AudioProcessorValueTreeState::ParameterLayout MeChoirProcessor::createPara
     return {p.begin(),p.end()};
 }
 
-void MeChoirProcessor::prepareToPlay(double sr,int block)
+void MeChoirProcessor::prepareToPlay(double sr, int block)
 {
-    sampleRateHz=sr; maxBlock=juce::jmax(1,block);
-    for(auto& v:pitchVoices) v.prepare(juce::jmax(4096,(int)(sr*0.18)));
-    wetBuffer.setSize(2,juce::jmax(maxBlock,8192));
-    captureBuffer.setSize(2,(int)(sr * 30.0)); captureBuffer.clear();
-    captureWrite.store(0); captureCount.store(0); formantPrevious.fill(0.0f);
-    juce::dsp::Reverb::Parameters rp; rp.roomSize=0.55f; rp.damping=0.45f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; rp.width=1.0f;
+    sampleRateHz = sr;
+    maxBlock = juce::jmax(64, block);
+
+    monoScratch.assign((size_t)maxBlock, 0.0f);
+    for (auto& voice : pitchVoices)
+        voice.prepare(maxBlock, sr);
+
+    dryDelaySamples = pitchVoices[0].latencySamples();
+    dryDelayBuffer.setSize(2, juce::jmax(1, dryDelaySamples + 1));
+    dryDelayBuffer.clear();
+    dryDelayWrite = 0;
+    setLatencySamples(dryDelaySamples);
+
+    wetBuffer.setSize(2, juce::jmax(maxBlock, 8192));
+    captureBuffer.setSize(2, (int)(sr * 30.0));
+    captureBuffer.clear();
+    captureWrite.store(0);
+    captureCount.store(0);
+
+    juce::dsp::Reverb::Parameters rp;
+    rp.roomSize = 0.55f;
+    rp.damping = 0.45f;
+    rp.wetLevel = 1.0f;
+    rp.dryLevel = 0.0f;
+    rp.width = 1.0f;
     reverb.setParameters(rp);
-    juce::dsp::ProcessSpec spec{sr,(juce::uint32)maxBlock,2}; reverb.prepare(spec); reverb.reset();
+    juce::dsp::ProcessSpec spec{sr, (juce::uint32)maxBlock, 2};
+    reverb.prepare(spec);
+    reverb.reset();
 }
 
 bool MeChoirProcessor::isBusesLayoutSupported(const BusesLayout& l) const
@@ -55,116 +76,184 @@ bool MeChoirProcessor::isBusesLayoutSupported(const BusesLayout& l) const
     return (in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo()) && out==in;
 }
 
-void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer&)
+void MeChoirProcessor::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const int n=b.getNumSamples(), chans=getTotalNumInputChannels();
-    for(int c=chans;c<getTotalNumOutputChannels();++c)b.clear(c,0,n);
-    const bool bypass=param(parameters,"bypass")>0.5f;
-    const float mainMix=param(parameters,"mainMix")*0.01f, mainVol=param(parameters,"mainVol")*0.01f;
-    const float mainPan=param(parameters,"mainPan")*0.01f, choirMix=param(parameters,"choirMix")*0.01f;
-    const float wet=param(parameters,"reverb")*0.01f, width=param(parameters,"width")*0.01f;
-    const float delayMs=param(parameters,"choirDelay")*0.45f;
-    const float formant=param(parameters,"formant");
-    const int harmony=(int)param(parameters,"harmony"), note=(int)param(parameters,"note");
-    const float octave=param(parameters,"octave");
-    const float baseIntervals[6]={12,12,7,7,0,-12};
-    const float thirdIntervals[6]={0,4,7,12,16,19};
-    const float openIntervals[6]={12,7,0,-5,-12,-19};
-    const float lowIntervals[6]={0,-5,-12,-19,-24,-31};
-    const float noteSemis[7]={0,2,4,5,7,9,11};
-    const float root=noteSemis[juce::jlimit(0,6,note)]+(octave-4.0f)*12.0f;
-    // Calculate pitch ratios once per block, not once per sample (lower CPU cost).
-    std::array<float,6> voiceRatios{};
-    for(int v=0;v<6;++v)
+    const int n = b.getNumSamples();
+    const int channels = b.getNumChannels();
+    const int inputChannels = getTotalNumInputChannels();
+
+    for (int ch = inputChannels; ch < getTotalNumOutputChannels(); ++ch)
+        b.clear(ch, 0, n);
+
+    const bool bypass = param(parameters, "bypass") > 0.5f;
+    const float mainMix = param(parameters, "mainMix") * 0.01f;
+    const float mainVol = param(parameters, "mainVol") * 0.01f;
+    const float mainPan = juce::jlimit(-1.0f, 1.0f, param(parameters, "mainPan") * 0.01f);
+    const float choirMix = param(parameters, "choirMix") * 0.01f;
+    const float wet = param(parameters, "reverb") * 0.01f;
+    const float width = param(parameters, "width") * 0.01f;
+    const float formantControl = (param(parameters, "formant") - 50.0f) / 50.0f;
+    const int harmony = (int)param(parameters, "harmony");
+    const int note = (int)param(parameters, "note");
+    const float octave = param(parameters, "octave");
+
+    const float baseIntervals[6] = {12, 12, 7, 7, 0, -12};
+    const float thirdIntervals[6] = {0, 4, 7, 12, 16, 19};
+    const float openIntervals[6] = {12, 7, 0, -5, -12, -19};
+    const float lowIntervals[6] = {0, -5, -12, -19, -24, -31};
+    const float noteSemitones[7] = {0, 2, 4, 5, 7, 9, 11};
+    const float detuneCents[6] = {6.0f, -5.0f, 8.0f, -8.0f, 10.0f, -10.0f};
+    const float formantProfiles[6] = {1.035f, 1.018f, 1.008f, 0.995f, 0.975f, 0.955f};
+    const float root = noteSemitones[juce::jlimit(0, 6, note)]
+                     + (octave - 4.0f) * 12.0f;
+
+    const float mainAngle = (mainPan + 1.0f) * pi * 0.25f;
+    const float dryPanL = std::cos(mainAngle) * 1.41421356f;
+    const float dryPanR = std::sin(mainAngle) * 1.41421356f;
+    const float dryGain = param(parameters, "mainMute") > 0.5f
+                        ? 0.0f : mainMix * mainVol;
+
+    juce::dsp::Reverb::Parameters rp = reverb.getParameters();
+    rp.roomSize = juce::jlimit(0.1f, 0.95f,
+        0.1f + param(parameters, "reverbTime") * 0.0085f);
+    rp.damping = 0.35f;
+    rp.wetLevel = 1.0f;
+    rp.dryLevel = 0.0f;
+    reverb.setParameters(rp);
+
+    std::array<float, 6> voiceLeft{}, voiceRight{}, voiceLevels{};
+    std::array<bool, 6> voiceEnabled{};
+    for (int v = 0; v < 6; ++v)
     {
-        float interval=baseIntervals[v];
-        if(harmony==1) interval=0.0f;
-        else if(harmony==2) interval=thirdIntervals[v];
-        else if(harmony==3) interval=openIntervals[v];
-        else if(harmony==4) interval=lowIntervals[v];
-        voiceRatios[(size_t)v]=std::pow(2.0f,(interval+root)/12.0f);
+        voiceEnabled[(size_t)v] = param(parameters, voiceId(v, "On").toRawUTF8()) >= 0.5f;
+        voiceLevels[(size_t)v] = param(parameters, voiceId(v, "Vol").toRawUTF8()) * 0.002f;
+        const float pan = juce::jlimit(-1.0f, 1.0f,
+            param(parameters, voiceId(v, "Pan").toRawUTF8()) * 0.01f * width);
+        const float angle = (pan + 1.0f) * pi * 0.25f;
+        voiceLeft[(size_t)v] = std::cos(angle);
+        voiceRight[(size_t)v] = std::sin(angle);
     }
-    juce::dsp::Reverb::Parameters rp=reverb.getParameters(); rp.roomSize=juce::jlimit(0.1f,0.95f,0.1f + param(parameters,"reverbTime")*0.0085f); rp.damping=0.35f; rp.wetLevel=1.0f; rp.dryLevel=0.0f; reverb.setParameters(rp);
-    std::array<float,6> voiceLeft{},voiceRight{},voiceLevels{};
-    std::array<bool,6> voiceEnabled{};
-    for(int v=0;v<6;++v)
-    {
-        voiceEnabled[(size_t)v]=param(parameters,voiceId(v,"On").toRawUTF8())>=0.5f;
-        voiceLevels[(size_t)v]=param(parameters,voiceId(v,"Vol").toRawUTF8())*0.002f;
-        const float pan=clampPan(param(parameters,voiceId(v,"Pan").toRawUTF8())*0.01f*width);
-        const float angle=(pan+1.0f)*pi*0.25f;
-        voiceLeft[(size_t)v]=std::cos(angle);
-        voiceRight[(size_t)v]=std::sin(angle);
-    }
-    const float dryGain=(param(parameters,"mainMute")>0.5f?0.0f:mainMix*mainVol);
-    const float mainAngle=(clampPan(mainPan)+1.0f)*pi*0.25f;
-    const float dryPanL=mainPan>0?std::cos(mainAngle)*1.4142f:1.0f;
-    const float dryPanR=mainPan<0?std::sin(mainAngle)*1.4142f:1.0f;
-    // Hosts may occasionally deliver a block larger than prepareToPlay's hint.
-    // Never write past the preallocated scratch buffer on the real-time thread.
+
+    const int dryCapacity = dryDelayBuffer.getNumSamples();
     const bool canProcessReverb = n <= wetBuffer.getNumSamples();
-    const float effectiveWet = canProcessReverb ? wet : 0.0f;
-    if(canProcessReverb)
+
+    for (int offset = 0; offset < n; offset += maxBlock)
     {
-        wetBuffer.clear(0,0,n);
-        wetBuffer.clear(1,0,n);
-    }
-    for(int s=0;s<n;++s)
-    {
-        const float l=b.getNumChannels()>0?b.getSample(0,s):0.0f;
-        const float r=b.getNumChannels()>1?b.getSample(1,s):l;
-        const float mono=0.5f*(l+r);
-        float choirL=0,choirR=0;
-        if(!bypass)
+        const int count = juce::jmin(maxBlock, n - offset);
+
+        // Feed a mono guide signal to six independent, formant-aware stretch engines.
+        for (int i = 0; i < count; ++i)
         {
-            for(int v=0;v<6;++v)
+            const float left = channels > 0 ? b.getSample(0, offset + i) : 0.0f;
+            const float right = channels > 1 ? b.getSample(1, offset + i) : left;
+            monoScratch[(size_t)i] = 0.5f * (left + right);
+        }
+
+        if (!bypass)
+        {
+            for (int v = 0; v < 6; ++v)
             {
-                if(!voiceEnabled[(size_t)v]) continue;
-                // The selected note transposes the harmony reference; input tracking remains phase-coherent.
-                const float shifted=pitchVoices[(size_t)v].process(mono,voiceRatios[(size_t)v],sampleRateHz,delayMs);
-                const float brightness=(formant-50.0f)/50.0f*0.45f;
-                const float shaped=shifted+(shifted-formantPrevious[(size_t)v])*brightness;
-                formantPrevious[(size_t)v]=shifted;
-                const float voice=shaped*voiceLevels[(size_t)v];
-                choirL+=voice*voiceLeft[(size_t)v]; choirR+=voice*voiceRight[(size_t)v];
+                if (!voiceEnabled[(size_t)v])
+                    continue;
+
+                float interval = baseIntervals[v];
+                if (harmony == 1) interval = 0.0f;
+                else if (harmony == 2) interval = thirdIntervals[v];
+                else if (harmony == 3) interval = openIntervals[v];
+                else if (harmony == 4) interval = lowIntervals[v];
+
+                const float semitones = interval + root + detuneCents[v] * 0.01f;
+                const float globalFormant = 1.0f + formantControl * 0.045f;
+                const float individualFormant = juce::jlimit(0.88f, 1.12f,
+                    globalFormant * formantProfiles[v]);
+                pitchVoices[(size_t)v].processBlock(
+                    monoScratch.data(), count, semitones, individualFormant);
             }
         }
-        const float dryL=l*dryGain*dryPanL;
-        const float dryR=r*dryGain*dryPanR;
-        const float cGain=bypass?0.0f:choirMix;
-        if(canProcessReverb)
+
+        if (canProcessReverb)
         {
-            wetBuffer.setSample(0,s,choirL*cGain);
-            wetBuffer.setSample(1,s,choirR*cGain);
+            wetBuffer.clear(0, 0, count);
+            wetBuffer.clear(1, 0, count);
         }
-        b.setSample(0,s,dryL+choirL*cGain*(1.0f-effectiveWet));
-        if(b.getNumChannels()>1)b.setSample(1,s,dryR+choirR*cGain*(1.0f-effectiveWet));
+
+        for (int i = 0; i < count; ++i)
+        {
+            const int pos = offset + i;
+            const float inputL = channels > 0 ? b.getSample(0, pos) : 0.0f;
+            const float inputR = channels > 1 ? b.getSample(1, pos) : inputL;
+
+            float dryL = inputL;
+            float dryR = inputR;
+            if (dryDelaySamples > 0 && dryCapacity > 1)
+            {
+                dryL = dryDelayBuffer.getSample(0, dryDelayWrite);
+                dryR = dryDelayBuffer.getSample(1, dryDelayWrite);
+                dryDelayBuffer.setSample(0, dryDelayWrite, inputL);
+                dryDelayBuffer.setSample(1, dryDelayWrite, inputR);
+                dryDelayWrite = (dryDelayWrite + 1) % dryCapacity;
+            }
+
+            float choirL = 0.0f, choirR = 0.0f;
+            if (!bypass)
+            {
+                for (int v = 0; v < 6; ++v)
+                {
+                    if (!voiceEnabled[(size_t)v])
+                        continue;
+                    const float voice = pitchVoices[(size_t)v].output[(size_t)i]
+                                      * voiceLevels[(size_t)v];
+                    choirL += voice * voiceLeft[(size_t)v];
+                    choirR += voice * voiceRight[(size_t)v];
+                }
+            }
+
+            const float choirGain = bypass ? 0.0f : choirMix;
+            if (canProcessReverb)
+            {
+                wetBuffer.setSample(0, i, choirL * choirGain);
+                wetBuffer.setSample(1, i, choirR * choirGain);
+            }
+
+            b.setSample(0, pos, dryL * dryGain * dryPanL
+                + choirL * choirGain * (1.0f - (canProcessReverb ? wet : 0.0f)));
+            if (channels > 1)
+                b.setSample(1, pos, dryR * dryGain * dryPanR
+                    + choirR * choirGain * (1.0f - (canProcessReverb ? wet : 0.0f)));
+        }
+
+        if (canProcessReverb && !bypass && wet > 0.0001f && channels > 1)
+        {
+            juce::dsp::AudioBlock<float> wetBlock(wetBuffer);
+            auto subBlock = wetBlock.getSubBlock(0, (size_t)count);
+            juce::dsp::ProcessContextReplacing<float> context(subBlock);
+            reverb.process(context);
+            for (int i = 0; i < count; ++i)
+            {
+                b.addSample(0, offset + i, wetBuffer.getSample(0, i) * wet);
+                b.addSample(1, offset + i, wetBuffer.getSample(1, i) * wet);
+            }
+        }
     }
-    if(canProcessReverb && !bypass && effectiveWet>0.0001f && b.getNumChannels()>1)
-    {
-        juce::dsp::AudioBlock<float> wetBlock(wetBuffer);
-        auto wetSubBlock = wetBlock.getSubBlock(0, (size_t)n);
-        juce::dsp::ProcessContextReplacing<float> reverbContext(wetSubBlock);
-        reverb.process(reverbContext);
-        for(int s=0;s<n;++s){b.addSample(0,s,wetBuffer.getSample(0,s)*effectiveWet);b.addSample(1,s,wetBuffer.getSample(1,s)*effectiveWet);}
-    }
-    // Non-blocking capture of the processed output for the Export action.
+
+    // Non-blocking capture of the processed output for WAV export.
     const juce::SpinLock::ScopedTryLockType captureTry(captureLock);
-    if(captureTry.isLocked() && captureBuffer.getNumSamples()>0)
+    if (captureTry.isLocked() && captureBuffer.getNumSamples() > 0)
     {
-        const int capacity=captureBuffer.getNumSamples();
-        int write=captureWrite.load(std::memory_order_relaxed);
-        int count=captureCount.load(std::memory_order_relaxed);
-        for(int s=0;s<n;++s)
+        const int capacity = captureBuffer.getNumSamples();
+        int write = captureWrite.load(std::memory_order_relaxed);
+        int stored = captureCount.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
         {
-            captureBuffer.setSample(0,write,b.getSample(0,s));
-            captureBuffer.setSample(1,write,b.getNumChannels()>1?b.getSample(1,s):b.getSample(0,s));
-            write=(write+1)%capacity;
-            count=juce::jmin(capacity,count+1);
+            captureBuffer.setSample(0, write, b.getSample(0, i));
+            captureBuffer.setSample(1, write,
+                channels > 1 ? b.getSample(1, i) : b.getSample(0, i));
+            write = (write + 1) % capacity;
+            stored = juce::jmin(capacity, stored + 1);
         }
-        captureWrite.store(write,std::memory_order_release);
-        captureCount.store(count,std::memory_order_release);
+        captureWrite.store(write, std::memory_order_release);
+        captureCount.store(stored, std::memory_order_release);
     }
 }
 
@@ -266,40 +355,36 @@ juce::AudioProcessorEditor* MeChoirProcessor::createEditor(){return new MeChoirE
 void MeChoirProcessor::getStateInformation(juce::MemoryBlock& dest){auto state=parameters.copyState();std::unique_ptr<juce::XmlElement> xml(state.createXml());copyXmlToBinary(*xml,dest);}
 void MeChoirProcessor::setStateInformation(const void* data,int size){std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data,size));if(xml&&xml->hasTagName(parameters.state.getType()))parameters.replaceState(juce::ValueTree::fromXml(*xml));}
 
-void MeChoirProcessor::PitchVoice::prepare(int size)
+void MeChoirProcessor::PitchVoice::prepare(int blockSize, double sampleRate)
 {
-    ring.assign((size_t)size,0.0f);
-    windowTable.resize(2048);
-    for(size_t i=0;i<windowTable.size();++i)
-    {
-        const float p=(float)i/(float)(windowTable.size()-1);
-        windowTable[i]=0.5f-0.5f*std::cos(2.0f*pi*p);
-    }
-    write=0;phase=0.0;
+    const int analysisWindow = juce::jmax(1024, (int)(sampleRate * 0.060));
+    const int interval = juce::jmax(128, (int)(sampleRate * 0.015));
+    stretcher.configure(1, analysisWindow, interval, true);
+    stretcher.setFormantBase((float)(180.0 / sampleRate));
+    stretcher.reset();
+    inputScratch.assign((size_t)blockSize, 0.0f);
+    output.assign((size_t)blockSize, 0.0f);
 }
-float MeChoirProcessor::PitchVoice::read(float delay) const
+
+void MeChoirProcessor::PitchVoice::processBlock(const float* input, int samples,
+                                                 float semitones, float formantFactor)
 {
-    if(ring.empty())return 0.0f;
-    float pos=(float)write-delay;while(pos<0)pos+=(float)ring.size();while(pos>=(float)ring.size())pos-=(float)ring.size();
-    int a=(int)pos,b=(a+1)%(int)ring.size();float f=pos-(float)a;
-    return ring[(size_t)a]*(1.0f-f)+ring[(size_t)b]*f;
+    if (samples <= 0 || inputScratch.size() < (size_t)samples
+        || output.size() < (size_t)samples)
+        return;
+
+    std::copy(input, input + samples, inputScratch.begin());
+    stretcher.setTransposeSemitones(semitones, 0.42f);
+    stretcher.setFormantFactor(formantFactor, true);
+
+    float* inputChannels[1] = { inputScratch.data() };
+    float* outputChannels[1] = { output.data() };
+    stretcher.process(inputChannels, samples, outputChannels, samples);
 }
-float MeChoirProcessor::PitchVoice::process(float input,float ratio,double sr,float extraDelayMs)
+
+int MeChoirProcessor::PitchVoice::latencySamples() const
 {
-    if(ring.empty())return input;
-    ring[(size_t)write]=input;write=(write+1)%(int)ring.size();
-    const float window=(float)(sr*0.035), minDelay=(float)(sr*(0.012+extraDelayMs*0.001f));
-    const float diff=std::abs(1.0f-ratio);
-    if(diff<0.002f)return read(minDelay);
-    phase+=diff/window;if(phase>=1.0)phase-=std::floor(phase);
-    const float p1=(float)phase,p2=p1<0.5f?p1+0.5f:p1-0.5f;
-    auto delayFor=[&](float p){return minDelay+(ratio>1.0f?(1.0f-p):p)*window;};
-    const float tablePosition=p1*(float)(windowTable.size()-1);
-    const size_t tableIndex=(size_t)tablePosition;
-    const size_t nextIndex=juce::jmin(tableIndex+1,windowTable.size()-1);
-    const float tableFraction=tablePosition-(float)tableIndex;
-    const float w1=windowTable[tableIndex]+(windowTable[nextIndex]-windowTable[tableIndex])*tableFraction;
-    const float w2=1.0f-w1;
-    return read(delayFor(p1))*w1+read(delayFor(p2))*w2;
+    return stretcher.inputLatency() + stretcher.outputLatency();
 }
+
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new MeChoirProcessor();}

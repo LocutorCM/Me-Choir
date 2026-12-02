@@ -9,32 +9,40 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
     setResizable(true, true);
     setName("EC Gospel Choir");
 
-    // Serve the embedded HTML directly through JUCE's resource provider.
-    // This avoids relying on a writable Application Support folder or file://
-    // navigation, both of which can leave WKWebView showing an empty page.
     const auto html = juce::String::fromUTF8(BinaryData::index_html,
                                              BinaryData::index_htmlSize);
 
     juce::WebBrowserComponent::Options options;
     options = options.withNativeIntegrationEnabled();
 
+    // Be tolerant of WebKit URL normalisation ("/", "/index.html", or
+    // a path with a query string). The editor only embeds one HTML document,
+    // so serve that document for the main page request instead of silently
+    // returning an empty response when WebKit formats the path differently.
     options = options.withResourceProvider(
-        [html](const juce::String& resourcePath)
+        [html](const juce::String& requestedPath)
             -> std::optional<juce::WebBrowserComponent::Resource>
         {
-            if (resourcePath != "/" && resourcePath != "/index.html")
-                return std::nullopt;
+            auto path = requestedPath.upToFirstOccurrenceOf("?", false, false);
+            if (path.isEmpty())
+                path = "/";
 
-            juce::WebBrowserComponent::Resource resource;
-            resource.mimeType = "text/html";
+            if (path == "/" || path.endsWith("/index.html"))
+            {
+                juce::WebBrowserComponent::Resource resource;
+                resource.mimeType = "text/html; charset=utf-8";
 
-            const auto* utf8 = html.toRawUTF8();
-            const auto byteCount = static_cast<size_t>(html.getNumBytesAsUTF8());
-            resource.data.resize(byteCount);
-            if (byteCount > 0)
-                std::memcpy(resource.data.data(), utf8, byteCount);
+                const auto* bytes = html.toRawUTF8();
+                const auto size = static_cast<size_t>(html.getNumBytesAsUTF8());
+                resource.data.resize(size);
+                if (size != 0)
+                    std::memcpy(resource.data.data(), bytes, size);
+                return resource;
+            }
 
-            return resource;
+            // The optional decorative image is not embedded in this build.
+            // Returning no resource lets the HTML onerror handler hide it.
+            return std::nullopt;
         });
 
     options = options.withNativeFunction(
@@ -44,7 +52,6 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
         {
             if (args.size() >= 2)
                 processor.setUiParameter(args[0].toString(), (float) args[1]);
-
             complete(juce::var(true));
         });
 

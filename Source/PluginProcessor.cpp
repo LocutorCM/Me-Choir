@@ -374,7 +374,7 @@ void MeChoirProcessor::PitchVoice::processBlock(const float* input, int samples,
         return;
 
     std::copy(input, input + samples, inputScratch.begin());
-    stretcher.setTransposeSemitones(semitones, 0.42f);
+    stretcher.setTransposeSemitones(semitones, 0.18f);
     stretcher.setFormantFactor(formantFactor, true);
 
     float* inputChannels[1] = { inputScratch.data() };

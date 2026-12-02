@@ -12,8 +12,6 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
 
     const auto html = juce::String::fromUTF8(BinaryData::index_html,
                                              BinaryData::index_htmlSize);
-    const auto htmlUtf8 = html.toRawUTF8();
-    const auto htmlSize = (size_t) html.getNumBytesAsUTF8();
 
     juce::WebBrowserComponent::Options options;
     options = options.withNativeIntegrationEnabled();
@@ -55,12 +53,14 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
     // JUCE's resource provider gives WKWebView a real juce:// origin.
     // This is more reliable in sandboxed Audio Unit hosts than data: URLs.
     options = options.withResourceProvider(
-        [htmlUtf8, htmlSize](const juce::String& resourcePath)
+        [html](const juce::String& resourcePath)
             -> std::optional<juce::WebBrowserComponent::Resource>
         {
             if (resourcePath != "/" && resourcePath != "/index.html")
                 return std::nullopt;
 
+            const auto* htmlUtf8 = html.toRawUTF8();
+            const auto htmlSize = (size_t) html.getNumBytesAsUTF8();
             juce::WebBrowserComponent::Resource resource;
             resource.mimeType = "text/html; charset=utf-8";
             resource.data.resize(htmlSize);

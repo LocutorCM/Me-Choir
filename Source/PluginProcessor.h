@@ -1,6 +1,6 @@
 #pragma once
-#include <JuceHeader.h>
 #include <signalsmith-stretch/signalsmith-stretch.h>
+#include <JuceHeader.h>
 #include <array>
 #include <vector>
 #include <atomic>

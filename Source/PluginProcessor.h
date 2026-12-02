@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <signalsmith-stretch.h>
 #include <array>
 #include <vector>
 #include <atomic>
@@ -38,15 +39,19 @@ public:
 private:
     struct PitchVoice
     {
-        std::vector<float> ring;
-        std::vector<float> windowTable;
-        int write = 0;
-        double phase = 0.0;
-        void prepare(int size);
-        float process(float input, float ratio, double sr, float extraDelayMs);
-        float read(float delay) const;
+        signalsmith::stretch::SignalsmithStretch<float> stretcher;
+        std::vector<float> inputScratch, output;
+        void prepare(int maxBlock, double sampleRate);
+        void processBlock(const float* input, int samples, float semitones,
+                          float formantFactor);
+        int latencySamples() const;
     };
+
     std::array<PitchVoice, 6> pitchVoices;
+    std::vector<float> monoScratch;
+    juce::AudioBuffer<float> dryDelayBuffer;
+    int dryDelaySamples = 0;
+    int dryDelayWrite = 0;
     juce::dsp::Reverb reverb;
     juce::AudioBuffer<float> wetBuffer;
     juce::AudioBuffer<float> captureBuffer;
@@ -54,7 +59,6 @@ private:
     std::unique_ptr<juce::FileChooser> exportChooser;
     std::atomic<int> captureWrite{0};
     std::atomic<int> captureCount{0};
-    std::array<float, 6> formantPrevious{};
     double sampleRateHz = 44100.0;
     int maxBlock = 512;
     juce::File lastExportFolder;

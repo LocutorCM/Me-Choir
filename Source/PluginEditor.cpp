@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 #include <BinaryData.h>
+#include <cstddef>
+#include <vector>
 
 MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
@@ -10,6 +12,8 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
 
     const auto html = juce::String::fromUTF8(BinaryData::index_html,
                                              BinaryData::index_htmlSize);
+    const auto htmlUtf8 = html.toRawUTF8();
+    const auto htmlSize = (size_t) html.getNumBytesAsUTF8();
 
     juce::WebBrowserComponent::Options options;
     options = options.withNativeIntegrationEnabled();
@@ -48,17 +52,27 @@ MeChoirEditor::MeChoirEditor(MeChoirProcessor& p)
             complete(juce::var(true));
         });
 
+    // JUCE's resource provider gives WKWebView a real juce:// origin.
+    // This is more reliable in sandboxed Audio Unit hosts than data: URLs.
+    options = options.withResourceProvider(
+        [htmlUtf8, htmlSize](const juce::String& resourcePath)
+            -> std::optional<juce::WebBrowserComponent::Resource>
+        {
+            if (resourcePath != "/" && resourcePath != "/index.html")
+                return std::nullopt;
+
+            juce::WebBrowserComponent::Resource resource;
+            resource.mimeType = "text/html; charset=utf-8";
+            resource.data.resize(htmlSize);
+            for (size_t i = 0; i < htmlSize; ++i)
+                resource.data[i] = static_cast<std::byte>(
+                    static_cast<unsigned char>(htmlUtf8[i]));
+            return resource;
+        });
+
     webView = std::make_unique<juce::WebBrowserComponent>(options);
     addAndMakeVisible(*webView);
-
-    // Load the embedded document as a self-contained data URL. This bypasses
-    // WebKit custom-scheme/resource-provider routing, which was leaving the
-    // editor background visible on affected macOS hosts.
-    const juce::MemoryBlock htmlBytes(html.toRawUTF8(),
-                                      (size_t) html.getNumBytesAsUTF8());
-    const auto dataUrl = "data:text/html;charset=utf-8;base64,"
-                       + htmlBytes.toBase64Encoding();
-    webView->goToURL(dataUrl);
+    webView->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
 }
 
 void MeChoirEditor::resized()
